@@ -25,7 +25,7 @@
 
 ---
 
-learnos builds a short course on any topic you type, or from your own notes, a PDF or slides. It teaches in small steps, asks you questions, checks your answers, and brings things back when you're about to forget them.
+learnos is an open-source AI tutor that helps you **learn, understand and apply** any subject. It builds a short course on any topic you type, or from your own notes, a PDF or slides. It teaches in small steps (from curiosity to mastery), asks you questions, checks your answers, and uses spaced repetition to bring things back when you're about to forget them. Good for school, university, exam revision and self-study.
 
 It uses **your own AI key**, and what you learn stays on **your machine**. It's free and open source, for laptops and desktops (and a tablet over your home Wi-Fi). It isn't built for phones.
 

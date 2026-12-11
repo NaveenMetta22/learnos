@@ -3,6 +3,8 @@
   "private": true,
   "description": "A free, open-source learning app. Give it a topic and it builds a short course with your own AI key. It runs on your computer and your data stays there.",
   "repository": { "type": "git", "url": "git+https://github.com/NaveenMetta22/learnos.git" },
+  "keywords": ["education", "learning", "ai-tutor", "adaptive-learning", "spaced-repetition", "open-source", "local-first", "self-hosted", "study-tool", "flashcards", "personalized-learning", "edtech", "react", "typescript"],
+  "author": "NaveenMetta22",
   "homepage": "https://github.com/NaveenMetta22/learnos#readme",
   "bugs": { "url": "https://github.com/NaveenMetta22/learnos/issues" },
   "version": "0.0.0",
