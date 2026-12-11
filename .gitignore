@@ -42,3 +42,12 @@ dist-ssr
 
 # private audit notes never go in the repo
 CONDOM-REPORT.md
+
+# private planning notes, kept on this computer only
+FEATURES.md
+docs/GAP-ANALYSIS.md
+docs/LAUNCH-PLAN.md
+docs/SHIP-PLAN.md
+docs/SHIP-CHECKLIST.md
+docs/RELEVANCE.md
+docs/GOLDEN.md

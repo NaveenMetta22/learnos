@@ -113,7 +113,6 @@ export const DEVLOG: LogEntry[] = [
       'Sources are fetched from Wikipedia and OpenAlex by the server, never written by the AI. The AI only restates a paper abstract in plain words if you ask.',
       'The planner now gives each concept a standard search term, so lookups find real articles instead of lesson-style phrases.',
       'Paper-and-ink look, margin notes, scratchpad, Atlas map, My book (Markdown export), step-back to the prerequisite after 3 misses.',
-      'FEATURES.md lists all 104 things planned in the research, with what is done.',
     ],
   },
   {
