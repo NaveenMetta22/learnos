@@ -1,0 +1,296 @@
+[
+ {
+  "id": "maths-01",
+  "query": "Fractions and decimals",
+  "level": "Class 6",
+  "region": "India",
+  "depth": "basic"
+ },
+ {
+  "id": "maths-02",
+  "query": "Quadratic equations",
+  "level": "Class 10",
+  "region": "UK",
+  "depth": "medium"
+ },
+ {
+  "id": "maths-03",
+  "query": "Linear algebra: eigenvalues and eigenvectors",
+  "level": "University",
+  "region": "USA",
+  "depth": "advanced"
+ },
+ {
+  "id": "maths-04",
+  "query": "Real analysis: epsilon-delta limits",
+  "level": "University",
+  "region": "Germany",
+  "depth": "ultra"
+ },
+ {
+  "id": "physics-05",
+  "query": "Newton laws of motion",
+  "level": "Class 8",
+  "region": "India",
+  "depth": "basic"
+ },
+ {
+  "id": "physics-06",
+  "query": "Projectile motion",
+  "level": "Class 11",
+  "region": "Nigeria",
+  "depth": "medium"
+ },
+ {
+  "id": "physics-07",
+  "query": "Electromagnetic induction",
+  "level": "Class 12",
+  "region": "India",
+  "depth": "advanced"
+ },
+ {
+  "id": "physics-08",
+  "query": "Quantum tunnelling",
+  "level": "University",
+  "region": "Japan",
+  "depth": "ultra"
+ },
+ {
+  "id": "chemistry-09",
+  "query": "Acids, bases and pH",
+  "level": "Class 9",
+  "region": "Brazil",
+  "depth": "basic"
+ },
+ {
+  "id": "chemistry-10",
+  "query": "Chemical equilibrium and Le Chatelier",
+  "level": "Class 12",
+  "region": "UK",
+  "depth": "medium"
+ },
+ {
+  "id": "chemistry-11",
+  "query": "Organic reaction mechanisms: SN1 and SN2",
+  "level": "University",
+  "region": "USA",
+  "depth": "advanced"
+ },
+ {
+  "id": "biology-12",
+  "query": "Photosynthesis",
+  "level": "Class 7",
+  "region": "Nigeria",
+  "depth": "basic"
+ },
+ {
+  "id": "biology-13",
+  "query": "DNA replication and the cell cycle",
+  "level": "Class 12",
+  "region": "India",
+  "depth": "medium"
+ },
+ {
+  "id": "biology-14",
+  "query": "CRISPR gene editing",
+  "level": "University",
+  "region": "Germany",
+  "depth": "ultra"
+ },
+ {
+  "id": "history-15",
+  "query": "The French Revolution",
+  "level": "Class 9",
+  "region": "UK",
+  "depth": "medium"
+ },
+ {
+  "id": "history-16",
+  "query": "Indian independence movement",
+  "level": "Class 10",
+  "region": "India",
+  "depth": "medium"
+ },
+ {
+  "id": "history-17",
+  "query": "The Meiji Restoration",
+  "level": "High school",
+  "region": "Japan",
+  "depth": "advanced"
+ },
+ {
+  "id": "geography-18",
+  "query": "Monsoon and the water cycle",
+  "level": "Class 7",
+  "region": "India",
+  "depth": "basic"
+ },
+ {
+  "id": "geography-19",
+  "query": "Plate tectonics",
+  "level": "Class 9",
+  "region": "general",
+  "depth": "medium"
+ },
+ {
+  "id": "geography-20",
+  "query": "Amazon basin and deforestation",
+  "level": "High school",
+  "region": "Brazil",
+  "depth": "medium"
+ },
+ {
+  "id": "languages-21",
+  "query": "English tenses",
+  "level": "Class 6",
+  "region": "Nigeria",
+  "depth": "basic"
+ },
+ {
+  "id": "languages-22",
+  "query": "German noun cases (Nominativ, Akkusativ, Dativ, Genitiv)",
+  "level": "Beginner adult",
+  "region": "Germany",
+  "depth": "medium"
+ },
+ {
+  "id": "languages-23",
+  "query": "Japanese hiragana and basic particles",
+  "level": "Beginner adult",
+  "region": "Japan",
+  "depth": "basic"
+ },
+ {
+  "id": "computing-24",
+  "query": "Variables and loops in Python",
+  "level": "Class 8",
+  "region": "India",
+  "depth": "basic"
+ },
+ {
+  "id": "computing-25",
+  "query": "Binary search and Big-O",
+  "level": "University",
+  "region": "USA",
+  "depth": "medium"
+ },
+ {
+  "id": "computing-26",
+  "query": "How transformers work in machine learning",
+  "level": "University",
+  "region": "general",
+  "depth": "ultra"
+ },
+ {
+  "id": "computing-27",
+  "query": "Operating systems: processes, scheduling, virtual memory",
+  "level": "University",
+  "region": "Germany",
+  "depth": "advanced"
+ },
+ {
+  "id": "economics-28",
+  "query": "Supply and demand",
+  "level": "Class 11",
+  "region": "UK",
+  "depth": "basic"
+ },
+ {
+  "id": "economics-29",
+  "query": "Inflation and monetary policy",
+  "level": "University",
+  "region": "Brazil",
+  "depth": "advanced"
+ },
+ {
+  "id": "economics-30",
+  "query": "Game theory: Nash equilibrium",
+  "level": "University",
+  "region": "USA",
+  "depth": "ultra"
+ },
+ {
+  "id": "civics-31",
+  "query": "How a bill becomes law",
+  "level": "Class 8",
+  "region": "USA",
+  "depth": "basic"
+ },
+ {
+  "id": "civics-32",
+  "query": "The Indian Constitution: fundamental rights",
+  "level": "Class 9",
+  "region": "India",
+  "depth": "medium"
+ },
+ {
+  "id": "civics-33",
+  "query": "Separation of powers and federalism",
+  "level": "High school",
+  "region": "Nigeria",
+  "depth": "medium"
+ },
+ {
+  "id": "music-34",
+  "query": "Reading staff notation and rhythm",
+  "level": "Class 6",
+  "region": "UK",
+  "depth": "basic"
+ },
+ {
+  "id": "music-35",
+  "query": "Harmony: chords and cadences",
+  "level": "High school",
+  "region": "Japan",
+  "depth": "medium"
+ },
+ {
+  "id": "engineering-36",
+  "query": "Ohm law and simple circuits",
+  "level": "Class 8",
+  "region": "general",
+  "depth": "basic"
+ },
+ {
+  "id": "engineering-37",
+  "query": "Control systems: PID controllers",
+  "level": "University",
+  "region": "Germany",
+  "depth": "advanced"
+ },
+ {
+  "id": "engineering-38",
+  "query": "Beam bending and stress analysis",
+  "level": "University",
+  "region": "Nigeria",
+  "depth": "advanced"
+ },
+ {
+  "id": "maths-39",
+  "query": "Syllabus: 1. Sets and relations 2. Functions 3. Limits 4. Derivatives 5. Integrals 6. Differential equations",
+  "level": "Class 12",
+  "region": "India",
+  "depth": "medium"
+ },
+ {
+  "id": "computing-40",
+  "query": "Course topics: arrays, linked lists, stacks, queues, trees, graphs, hashing, sorting, dynamic programming",
+  "level": "University",
+  "region": "USA",
+  "depth": "medium"
+ },
+ {
+  "id": "biology-41",
+  "query": "Unit list: cell structure; membrane transport; enzymes; respiration; photosynthesis; genetics; evolution",
+  "level": "High school",
+  "region": "UK",
+  "depth": "medium"
+ },
+ {
+  "id": "economics-42",
+  "query": "Module outline: micro foundations; consumer choice; firms and costs; market structures; welfare; externalities; public goods",
+  "level": "University",
+  "region": "Brazil",
+  "depth": "advanced"
+ }
+]

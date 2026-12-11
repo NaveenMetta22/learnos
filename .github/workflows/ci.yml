@@ -1,0 +1,26 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # TODO: pin these actions by full commit SHA
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Typecheck (app)
+        run: npx tsc -p tsconfig.app.json --noEmit
+      - name: Typecheck (server)
+        run: npx tsc -p tsconfig.node.json --noEmit
+      - name: Tests (unit, red-team, injection, accessibility)
+        run: npx vitest run
+      - name: Build
+        run: npm run build

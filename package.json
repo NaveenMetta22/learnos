@@ -1,0 +1,51 @@
+{
+  "name": "learnos",
+  "private": true,
+  "description": "A free, open-source learning app. Give it a topic and it builds a short course with your own AI key. It runs on your computer and your data stays there.",
+  "repository": { "type": "git", "url": "git+https://github.com/NaveenMetta22/learnos.git" },
+  "homepage": "https://github.com/NaveenMetta22/learnos#readme",
+  "bugs": { "url": "https://github.com/NaveenMetta22/learnos/issues" },
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/deps.mjs",
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "start": "node scripts/start.mjs",
+    "tablet": "node scripts/start.mjs --tablet",
+    "doctor": "node scripts/doctor.mjs",
+    "setup": "npm install && npm run build"
+  },
+  "dependencies": {
+    "compression": "1.8.2",
+    "dexie": "^4.4.7",
+    "express": "5.3.0",
+    "katex": "^0.19.1",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/compression": "1.8.1",
+    "@types/express": "5.0.6",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.2.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^4.1.12"
+  },
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22.18"
+  }
+}

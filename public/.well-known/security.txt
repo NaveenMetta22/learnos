@@ -1,0 +1,3 @@
+Contact: https://github.com/NaveenMetta22/learnos/security/advisories/new
+Expires: 2027-12-11T00:00:00.000Z
+Policy: https://github.com/NaveenMetta22/learnos/blob/main/SECURITY.md

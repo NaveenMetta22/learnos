@@ -1,0 +1,34 @@
+# App + Caddy (automatic TLS). No database yet: sealed answer keys live in a file on the `data` volume.
+# Needs a .env next to this file with at least DOMAIN=learn.example.com (and optionally LEARNOS_USER_CAP, METRICS_TOKEN, VITE_GOOGLE_CLIENT_ID).
+services:
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+    restart: unless-stopped
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+    environment:
+      ALLOWED_ORIGINS: https://${DOMAIN}
+      TRUST_PROXY: "1"   # one proxy hop (Caddy); use 2 if Cloudflare sits in front of Caddy
+      HSTS: "1"
+      LEARNOS_USER_CAP: ${LEARNOS_USER_CAP:-300}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    volumes:
+      - data:/data
+    expose: ["8787"]
+    restart: unless-stopped
+volumes:
+  caddy_data:
+  caddy_config:
+  data:
