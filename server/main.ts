@@ -21,7 +21,7 @@ const origins = (process.env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim
 // Local use has ONE address, http://localhost:PORT: browser storage is per address, so 127.0.0.1 would show an empty app.
 const lan = tablet ? lanAddresses() : []
 const allowed = origins.length ? origins : hosted ? [] : [`127.0.0.1:${port}`, `localhost:${port}`, '127.0.0.1:5173', 'localhost:5173', ...lanOrigins(lan, port)]
-const pairing = tablet ? createPairing({ guestCode: process.env.LEARNOS_NO_GUESTS === '1' ? null : undefined }) : null
+const pairing = tablet ? createPairing({ tokenFile: path.join(dataDir(), 'pairing-tokens.json'), guestCode: process.env.LEARNOS_NO_GUESTS === '1' ? null : undefined }) : null
 if (hosted && !allowed.length) { console.error('HOSTED=1 needs ALLOWED_ORIGINS (for example https://learn.example.com)'); process.exit(1) }
 const dist = path.resolve(process.cwd(), 'dist')
 
@@ -92,6 +92,7 @@ const server = app.listen(port, host, () => {
       const links = (c: string) => lan.map((ip) => `    http://${ip}:${port}/?pair=${c}`).join('\n')
       console.log(`Share on your network (same Wi-Fi). Two codes are active, new at every start:\n\n  OWNER code ${pairing.code}  your own tablet: full use, shares your saved progress. Open on the tablet:\n${links(pairing.code)}\n`)
       console.log(pairing.guestCode ? `  GUEST code ${pairing.guestCode}  other people: they see what you chose to share and learn with their own data. Open on their device:\n${links(pairing.guestCode)}\n` : '  GUEST code: off (started with --no-guests).\n')
+      console.log('WARNING: this link uses plain http. Use it only on a trusted network: anyone who can see this network\'s traffic could copy the session. A paired device stays paired for 30 days (also after a restart) and is tied to its network address.\n')
       console.log('Or open the address without the part after the ? and type a code. Use the owner code on one device at a time.\n')
     }
   }

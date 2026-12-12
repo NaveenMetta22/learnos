@@ -175,7 +175,8 @@ describe('revisit schedule', () => {
     expect(dueConcepts([course], e, 15 * DAYMS)).toHaveLength(1)
   })
   it('the gap grows after a successful review on a later day', () => {
-    const one = [ev({ conceptId: 'k.a', at: 0 })]
+    const first = [ev({ conceptId: 'k.a', at: 0 }), ev({ conceptId: 'k.a', at: 1, kind: 'why' }), ev({ conceptId: 'k.a', at: 2 })] // step 0 passed on day one
+    const one = first
     const two = [...one, ev({ conceptId: 'k.a', at: 4 * DAYMS })]
     expect(dueConcepts([course], one, 15 * DAYMS)).toHaveLength(1)
     expect(dueConcepts([course], two, 15 * DAYMS)).toHaveLength(0) // the second review pushed the next one further out

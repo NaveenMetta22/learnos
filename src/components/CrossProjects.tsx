@@ -6,6 +6,7 @@ import { fieldOf } from '../types.ts'
 import type { Outline } from '../types.ts'
 import { getCombined, getOutline } from '../api.ts'
 import type { Combined } from '../api.ts'
+import { courseConcepts } from '../courseConcepts.ts'
 import { conceptCleared, DEFAULT_CONFIG, DEMO_CONFIG } from '../engine/depth.ts'
 
 // Transfer: carry what you learned into a different system. Projects here combine two or more of YOUR fields, and anything the
@@ -16,7 +17,7 @@ export default function CrossProjects({ courses, evidence, demo, onNewCourse }: 
   const cfg = demo ? DEMO_CONFIG : DEFAULT_CONFIG
   const fields = useMemo(() => {
     const m = new Map<string, string[]>()
-    for (const c of courses) for (const k of c.concepts) if (conceptCleared(evidence, k.id, cfg)) m.set(fieldOf(c), [...(m.get(fieldOf(c)) ?? []), k.title])
+    for (const c of courses) for (const k of courseConcepts(c)) if (conceptCleared(evidence, k.id, cfg)) m.set(fieldOf(c), [...(m.get(fieldOf(c)) ?? []), k.title])
     return [...m].map(([field, concepts]) => ({ field, concepts: concepts.slice(-8) }))
   }, [courses, evidence, cfg])
   const [list, setList] = useState<Combined[] | null>(null)

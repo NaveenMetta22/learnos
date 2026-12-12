@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diagnoseWith, reexplainChecked, SAFE_REEXPLAIN, FALLBACK_PATTERN, weakBlock } from './diagnose.ts'
+import { diagnoseWith, reexplainChecked, FALLBACK_PATTERN, weakBlock } from './diagnose.ts'
 import { fence } from './api.ts'
 import { gradeSealed, sealItem } from './seal.ts'
 import { dedupeItems } from './variety.ts'
@@ -18,13 +18,14 @@ describe('diagnose', () => {
     expect(calls[0]).toContain('"correct":false') // the client said true; the sealed key says the answer was wrong
     expect(calls[0]).not.toContain('correctAnswer')
   })
-  it('retries once on a leak of an open item, then gives a pattern only', async () => {
+  it('retries once on a leak of an open item, then keeps the reteach and reports the question as taught-through', async () => {
     const a = mk('Pick the heaviest planet here', ['Jupiterlike', 'Mercurylike'], 0)
     let n = 0
     const leaky = { pattern: 'You compared by size.', reteach: 'The answer is Jupiterlike.', focus: ['size'] }
     const r = await diagnoseWith({ attempts: [{ itemId: a.keyId, prompt: 'p', learnerAnswer: 'Mercurylike', correct: false }] }, async () => { n++; return leaky }, fence)
     expect(n).toBe(2)
-    expect(r.reteach).toBe('')
+    expect(r.reteach).toBe('The answer is Jupiterlike.')
+    expect(r.taughtThrough).toEqual([a.keyId])
     expect(r.pattern).toBe('You compared by size.')
     const r2 = await diagnoseWith({ attempts: [{ itemId: a.keyId, prompt: 'p', learnerAnswer: 'Mercurylike', correct: false }] }, async () => ({ ...leaky, pattern: 'It is Jupiterlike.' }), fence)
     expect(r2.pattern).toBe(FALLBACK_PATTERN)
@@ -94,7 +95,8 @@ describe('more questions', () => {
     const r = await reexplainChecked({ openIds: [a.keyId] }, async () => (++n === 1 ? { style: 's', text: 'It is Quicksilverish.' } : { style: 's', text: 'Think about thermometers.' }))
     expect(n).toBe(2); expect(r.text).toBe('Think about thermometers.')
     const r2 = await reexplainChecked({ openIds: [a.keyId] }, async () => ({ style: 's', text: 'Quicksilverish again.' }))
-    expect(r2.text).toBe(SAFE_REEXPLAIN)
+    expect(r2.text).toBe('Quicksilverish again.') // teach fully: kept, the question is closed instead
+    expect(r2.taughtThrough).toEqual([a.keyId])
     let m = 0
     await reexplainChecked({ openIds: [] }, async () => { m++; return { text: 'Quicksilverish' } })
     expect(m).toBe(1)

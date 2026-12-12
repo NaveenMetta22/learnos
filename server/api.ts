@@ -1,25 +1,45 @@
 import { conceptImages, findRelevantSources, findSources, findStory } from './sources.ts'
 import { acceptRetry, dedupeItems, dropRepeatsByMeaning, openingOf } from './variety.ts'
 import { buildSourceQuery } from '../src/engine/sourceq.ts'
+import { findConcept, finderDeps, finderOff, localSources, wikiSources, mergeSources, writerLines } from './grounding.ts'
+import { findForConcept } from './find/finder.ts'
+import { finishSources, type Claim } from './citeseal.ts'
+import { runMatch } from './matchroute.ts'
+import type { Source } from './find/types.ts'
 import { citePaper } from './agents/citation.ts'
 import { readPage, ReadError } from './agents/webreader.ts'
 import { customPost, CustomError, checkBase, baseHost } from './custom.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ipLimited, keyCapHit, record, whoHash } from './limits.ts'
-import { parseUsage, recordTokens, tokensToday, estimateTokens, overLimit, tokenView, prefsOf, effTier, conceptTier, enoughAfterWordCheck, DEFAULT_LIMIT, LIMIT_MSG, type Tier } from './tokens.ts'
+import { recordUsage, checkCostCap, costToday, COST_MSG } from './tokens.ts'
+import { tierPolicy, keyHashOf, observe, isQuota429 } from './tier.ts'
+import { tierHandler } from './tierapi.ts'
+import { SCHEMAS, geminiSchemaFields, openrouterFormat, schemasOn, schemaRefused, refuseSchema, schemaComplaint, CAPS, type SchemaKey } from './schemas.ts'
+import { repairLesson, needsRepair, stripDefects } from './repair.ts'
+import { parseUsage, recordTokens, tokensToday, estimateTokens, overLimit, tokenView, prefsOf, effTier, conceptTier, lessonCall, enoughAfterWordCheck, DEFAULT_LIMIT, LIMIT_MSG, type Tier } from './tokens.ts'
 import { research } from './agents/curriculum.ts'
+import { finishOutline, fillFromResearch, fallbackQuery } from './outline.ts'
+import { cleanSyllabus, syllabusBlock, earliestExamDate, type Syllabus as WireSyllabus } from './syllabus.ts'
+import { answersBlock, cleanAnswers, cleanAssumed, BEST } from './ask.ts'
+import { NO_SOURCE_ASK_ID, noSourceAsk, weakSources } from './nosource.ts'
+import { modelAsks, mergeAsks, regionAsk, syllabusConflict, droppedSyllabus, mapSyllabus } from './triggers.ts'
+import { splitTopics } from '../src/engine/topics.ts'
 import { logCall, recentCalls } from './calllog.ts'
 import { SHARE_MAX, putShared, removeShared, listShared, getShared, guestCfg, setGuestCfg } from './share.ts'
 import { webSearch, SEARCH_PROVIDERS, SearchError, type SearchProvider, type WebHit } from './agents/websearch.ts'
 import { scoreCandidate, THRESHOLD } from '../src/engine/relevance.ts'
-import { diagnoseWith, reexplainChecked, weakBlock, profileOf, keepBuildsOn } from './diagnose.ts'
+import { diagnoseWith, reexplainChecked, weakBlock, profileOf, keepBuildsOn, cleanLearned, cleanPrevious, previousBlock, keepWas, learnedBlock, learnedSeed, keepLinks, keepLinked, cleanReteach, usedOf, methodChecked } from './diagnose.ts'
+import { validMethod } from '../src/engine/methods.ts'
 import { bridgeWith, explainBackWith, BRIDGE_CAP, EXPLAINBACK_CAP } from './bridge.ts'
-import { sealConcept, sealItem, saveKeys, gradeSealed, KeyGone } from './seal.ts'
+import { undefinedTerms } from '../src/engine/grounded.ts'
+import { sealConcept, sealItem, saveKeys, gradeSealed, KeyGone, type SealCtx } from './seal.ts'
+import { screenRungs } from '../src/engine/vocab.ts'
 import fs from 'node:fs'
-import { saveSnapshot, loadSnapshot, snapshotMeta, DATA_MAX } from './datafile.ts'
+import { ModelCache, discover, rank, clampOut, cmpVersion, supportsJsonSchema, type Health, type ModelInfo } from './models.ts'
+import { saveSnapshot, patchSnapshot, loadSnapshot, snapshotMeta, eraseSnapshot, DATA_MAX, PATCH_MAX } from './datafile.ts'
 import path from 'node:path'
 import type { IncomingMessage, IncomingHttpHeaders, ServerResponse } from 'node:http'
-import { OUTLINE_SYSTEM, CONCEPT_SYSTEM, CHECK_SYSTEM, REEXPLAIN_SYSTEM, PROMPT_VERSION, GLOSS_SYSTEM, SOURCEQ_SYSTEM, PROJECTS_SYSTEM, EXTEND_SYSTEM, STORY_SYSTEM, COMPARE_SYSTEM, TRANSFER_SYSTEM, TRACE_SYSTEM, COMBINE_SYSTEM } from './prompts.ts'
+import { OUTLINE_SYSTEM, SYLLABUS_SYSTEM, conceptSystem, MORE_QUESTIONS_SYSTEM, CHECK_SYSTEM, REEXPLAIN_SYSTEM, PROMPT_VERSION, REPAIR_SYSTEM, GLOSS_SYSTEM, SOURCEQ_SYSTEM, MATCH_JUDGE_SYSTEM, PROJECTS_SYSTEM, EXTEND_SYSTEM, STORY_SYSTEM, COMPARE_SYSTEM, TRANSFER_SYSTEM, COMBINE_SYSTEM } from './prompts.ts'
 
 // Dev-time API. The model key lives only here (server side), read fresh on every
 // request from .env.local, so pasting a key in the app needs no restart.
@@ -31,7 +51,7 @@ let devEnv: (root: string) => Record<string, string> = () => Object.fromEntries(
 export const setDevEnv = (f: (root: string) => Record<string, string>) => { devEnv = f }
 
 // Hosted mode: the model keys come from the caller's own request headers, held for that request only (AsyncLocalStorage), never stored or logged.
-interface Req { guest?: boolean; hosted: boolean; env: Record<string, string>; secrets: string[]; limit: number; saver: boolean; kind?: string; call?: { seen: boolean; cap: number; kind: string; provider: string; tin?: number; tout?: number } }
+interface Req { guest?: boolean; hosted: boolean; env: Record<string, string>; secrets: string[]; limit: number; saver: boolean; bestLessons?: boolean; costCap?: number; route?: { writer?: string; worker?: string }; kind?: string; call?: { seen: boolean; cap: number; kind: string; provider: string; tin?: number; tout?: number; finish?: string; schema?: SchemaKey; strongOk?: boolean; model?: string } }
 const als = new AsyncLocalStorage<Req>()
 const inHosted = () => als.getStore()?.hosted === true
 const KEY_RE = /^[A-Za-z0-9_\-.]{15,300}$/
@@ -39,12 +59,21 @@ const MODEL_RE = /^[A-Za-z0-9_\-.:/,]{3,300}$/
 const HOSTED_MODEL_RE = /^[A-Za-z0-9_\-.:/]{3,300}$/ // hosted: one model name per header, no comma lists
 const CALL_BUDGET_MS = 120_000 // total time one provider call chain may spend across all models and retries
 const MAX_MODELS = 6
+// Writer / worker provider setting. Writer: the provider that writes lessons, outlines and repairs (e.g. a paid key). Worker: the provider for the cheap calls
+// (check, judge, sameq, bridge, explainback). Header x-learnos-writer-provider / x-learnos-worker-provider, or LEARNOS_WRITER_PROVIDER / LEARNOS_WORKER_PROVIDER in .env.local.
+// Unset, or a provider with no key: today's behaviour (the first configured provider, or LLM_PROVIDER).
+export const ROUTE_PROVIDERS = ['gemini', 'openrouter', 'nvidia', 'custom']
+export function routeEnv(h: IncomingHttpHeaders): Record<string, string> {
+  const one = (v: string | string[] | undefined) => String(Array.isArray(v) ? v[0] : v ?? '').trim().toLowerCase()
+  const w = one(h['x-learnos-writer-provider']), k = one(h['x-learnos-worker-provider'])
+  return { ...(ROUTE_PROVIDERS.includes(w) ? { LEARNOS_WRITER_PROVIDER: w } : {}), ...(ROUTE_PROVIDERS.includes(k) ? { LEARNOS_WORKER_PROVIDER: k } : {}) }
+}
 export function hostedEnv(h: IncomingHttpHeaders): Req {
   const prefs = prefsOf(h)
   const one = (v: string | string[] | undefined) => String(Array.isArray(v) ? v[0] : v ?? '').trim()
   const env: Record<string, string> = {}
   const g = one(h['x-learnos-gemini']).split(',').map((k) => k.trim()).filter((k) => KEY_RE.test(k)).slice(0, 5)
-  if (g[0]) { env.GEMINI_API_KEY = g[0]; env.GEMINI_API_KEYS = g.slice(1).join(',') }
+  if (g[0]) { env.GEMINI_API_KEY = g[0]; env.GEMINI_API_KEYS = g.slice(1).join(','); const s = one(h['x-learnos-gemini-strong-model']); if (HOSTED_MODEL_RE.test(s)) env.GEMINI_STRONG_MODEL = s }
   const or = one(h['x-learnos-openrouter'])
   const orm = one(h['x-learnos-openrouter-model'])
   if (KEY_RE.test(or) && HOSTED_MODEL_RE.test(orm)) { env.OPENROUTER_API_KEY = or; env.OPENROUTER_MODEL = orm; const s = one(h['x-learnos-openrouter-strong-model']); if (HOSTED_MODEL_RE.test(s)) env.OPENROUTER_STRONG_MODEL = s }
@@ -60,6 +89,7 @@ export function hostedEnv(h: IncomingHttpHeaders): Req {
   const sp = one(h['x-learnos-search-provider']).toLowerCase()
   const sk = one(h['x-learnos-search-key'])
   if (SEARCH_PROVIDERS.includes(sp as SearchProvider) && KEY_RE.test(sk)) { env.SEARCH_PROVIDER = sp; env.SEARCH_API_KEY = sk }
+  Object.assign(env, routeEnv(h))
   return { hosted: true, ...prefs, env, secrets: [env.GEMINI_API_KEY, ...g.slice(1), env.OPENROUTER_API_KEY, env.NVIDIA_API_KEY, env.CUSTOM_API_KEY, env.SEARCH_API_KEY].filter(Boolean) }
 }
 // Every console line goes through here so a key a provider echoes back in an error cannot reach the logs.
@@ -77,12 +107,15 @@ const getEnv = () => {
   } catch {
     /* no file yet */
   }
+  if (st?.route?.writer) env.LEARNOS_WRITER_PROVIDER = st.route.writer
+  if (st?.route?.worker) env.LEARNOS_WORKER_PROVIDER = st.route.worker
   return env
 }
 
 class HttpError extends Error {
   status: number
   code: string
+  retryAfter?: number // seconds, from a provider's Retry-After header
   constructor(status: number, code: string, message: string) {
     super(message)
     this.status = status
@@ -148,6 +181,12 @@ export function provider(env: Record<string, string>) {
   return g ? 'gemini' : o ? 'openrouter' : n ? 'nvidia' : c ? 'custom' : ''
 }
 
+// The provider for one call: cheap kinds go to the worker provider, everything else to the writer. Neither set (or no key for it): provider(env).
+export function providerFor(env: Record<string, string>, kind?: string): string {
+  const want = (kind && CHEAP_KINDS.has(kind) ? env.LEARNOS_WORKER_PROVIDER : env.LEARNOS_WRITER_PROVIDER) ?? ''
+  return ROUTE_PROVIDERS.includes(want) ? provider({ ...env, LLM_PROVIDER: want }) : provider(env)
+}
+
 function parseJson(text: string): any {
   let t = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()
   const a = t.indexOf('{')
@@ -157,65 +196,89 @@ function parseJson(text: string): any {
 }
 
 // ---- Gemini: several models, tried in order. A busy model (503/429) is skipped for a while. ----
-const cooldown = new Map<string, number>()
-let modelCache: { at: number; names: string[] } | null = null
+// Model lists and per-model health, one entry per provider + key hash (never the key). Memory only, hosted or local: nothing is written to disk.
+let mcache = new ModelCache()
+export const resetModelCache = () => { mcache = new ModelCache() }
+export const modelCacheJson = () => JSON.stringify(mcache.toJSON())
+// Each attempt may use what is left of the call budget, but never more than 90s, so one slow free model cannot eat it all.
+export const attemptMs = (deadline: number) => Math.max(1000, Math.min(deadline - Date.now(), 90_000))
+const isAuto = (m?: string) => !m || !m.trim() || m.trim().toLowerCase() === 'auto'
+let lastPick = { writer: [] as string[], worker: [] as string[] } // model names only, shown by /api/status in local mode
 
-async function geminiAvailable(env: Record<string, string>): Promise<string[]> {
-  if (modelCache && Date.now() - modelCache.at < 10 * 60 * 1000) return modelCache.names
-  try {
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
-      headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
-      signal: AbortSignal.timeout(15000),
-    })
-    if (!r.ok) return []
-    const j: any = await r.json()
-    const names: string[] = (j.models ?? [])
-      .filter((m: any) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
-      .map((m: any) => String(m.name).replace(/^models\//, ''))
-    modelCache = { at: Date.now(), names }
-    return names
-  } catch {
-    return []
-  }
+export async function geminiAvailable(env: Record<string, string>): Promise<string[]> {
+  if (!env.GEMINI_API_KEY) return []
+  return rank(await discover('gemini', env.GEMINI_API_KEY, { cache: mcache }), { needContext: 0, allowPaid: true }).map((m) => m.id)
 }
 
-function geminiChain(env: Record<string, string>, tier: Tier, available: string[]): string[] {
-  const custom = (env.GEMINI_MODELS || env.GEMINI_MODEL || '').split(',').map((x) => x.trim()).filter(Boolean)
-  // Measured on the free tier: flash-lite answers in <1s, flash ~4s+, 3.x flash 8-18s, pro is often rate-limited.
-  const pref =
-    tier === 'strong'
-      ? ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest']
-      : ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-pro-latest']
-  const ok = (n: string) => !available.length || available.includes(n)
-  const extra = available.filter((n) => /^gemini-[\d.]+-flash(-lite)?$/.test(n)).sort().reverse().slice(0, 2)
-  return [...new Set([...custom, ...pref.filter(ok), ...extra])]
+// Last resort only when the model list could not be fetched and the learner named no model: the error below says so if it fails too.
+export const GEMINI_LAST_RESORT = 'gemini-flash-latest'
+export function geminiChain(env: Record<string, string>, tier: Tier, available: string[]): string[] {
+  const top = tier === 'strong' ? (env.GEMINI_STRONG_MODEL || '').split(',').map((x) => x.trim()).filter(Boolean) : [] // the learner's lessons model goes first
+  const custom = (env.GEMINI_MODELS || env.GEMINI_MODEL || '').split(',').map((x) => x.trim()).filter((x) => x && !isAuto(x))
+  const newest = (re: RegExp, n: number) => available.filter((x) => re.test(x)).sort((a, b) => cmpVersion(b, a)).slice(0, n) // numeric: 3.10 above 3.8; gemini-4 and later match too
+  // Names come from discovery only. Measured on the free tier: lite answers in <1s, flash ~4s+, 3.x flash 8-18s, pro is often rate-limited.
+  const fam = (alias: string, re: RegExp) => (available.includes(alias) ? [alias] : newest(re, 1)) // the provider's own moving alias when it lists one, else the newest version
+  const lite = fam('gemini-flash-lite-latest', /^gemini-\d[\d.]*-flash-lite(-preview[\w.-]*)?$/)
+  const flash = fam('gemini-flash-latest', /^gemini-\d[\d.]*-flash(-preview[\w.-]*)?$/)
+  const pro = fam('gemini-pro-latest', /^gemini-\d[\d.]*-pro(-preview[\w.-]*)?$/)
+  const pref = tier === 'strong' ? [...flash, ...lite, ...pro] : [...lite, ...flash, ...pro]
+  const extra = newest(/^gemini-\d[\d.]*-flash(-lite)?(-preview[\w.-]*)?$/, 2)
+  const chain = [...new Set([...top, ...custom, ...pref, ...extra, ...newest(/^gemma-/, 1)])] // gemma last
+  return chain.length ? chain : available.length ? [] : [GEMINI_LAST_RESORT]
 }
+const NO_LIST_MSG = 'Could not list the models for your Gemini key (offline, or the key is not valid), and the built-in fallback model did not answer. Check the key and your connection, or set GEMINI_MODEL in .env.local to a model name from Google AI Studio.'
+// A fast Gemini model for the small lookups (research, key test): from discovery, never a hardcoded name unless nothing could be listed.
+export const geminiFast = async (env: Record<string, string>): Promise<string> => geminiChain(env, 'fast', await geminiAvailable(env))[0] ?? GEMINI_LAST_RESORT
 
 // Output ceilings (not a bill: only what the model writes is counted). SMALL is for one-verdict calls (grade, judge, gloss).
-export const TOKENS: Record<Tier, number> = { fast: 4096, strong: 8192 }
+export const TOKENS: Record<Tier, number> = { fast: 8192, strong: 16384 }
 export const SMALL_TOKENS = 1536
 // Advanced and Ultra lessons with a numerical (rungs 3 and up) carry a longer practical block: a higher output ceiling for those requests only. Saver mode keeps it lower.
-export const EXTENDED_TOKENS = 12288
-export const EXTENDED_TOKENS_SAVER = 10240
+export const EXTENDED_TOKENS = 24576
+export const EXTENDED_TOKENS_SAVER = 20480
 export const extendedLesson = (depth: unknown, rungs: number[], saver: boolean, asked: number) => asked === 0 && (depth === 'advanced' || depth === 'ultra') && rungs.some((r) => (saver ? r >= 5 : r >= 3))
 const capOf = (tier: Tier) => als.getStore()?.call?.cap ?? TOKENS[tier]
 // Count what a provider reply says it used (never the text). Also remembers which provider answered, for the estimate when a reply carries no numbers.
-function track(provider: string, j: unknown) {
+function track(provider: string, j: unknown, model?: string) {
   const st = als.getStore()
   if (st?.call) st.call.provider = provider
   const u = parseUsage(j)
   if (!u) return
   if (st?.call) { st.call.seen = true; st.call.tin = u.tin; st.call.tout = u.tout }
-  recordTokens(whoNow(), provider, st?.call?.kind ?? st?.kind ?? 'other', u.tin, u.tout)
+  recordUsage(whoNow(), provider, st?.call?.kind ?? st?.kind ?? 'other', model ?? lastModel, j) // tokens, cached tokens (Gemini usageMetadata, OpenAI usage.prompt_tokens_details) and cost
+}
+// Tier policy (server/tier.ts): concurrency, whether the stronger model may be used, extended output.
+export interface Policy { concurrency: number; strongModelAllowed: boolean; extendedOutput: boolean }
+export function policyNow(kind?: string): Policy {
+  const env = getEnv(), p = providerFor(env, kind)
+  const key = p === 'gemini' ? env.GEMINI_API_KEY : p === 'openrouter' ? env.OPENROUTER_API_KEY : p === 'nvidia' ? env.NVIDIA_API_KEY : env.CUSTOM_API_KEY
+  try {
+    const t = tierPolicy(p || 'custom', keyHashOf(p || 'custom', key ?? ''))
+    return { strongModelAllowed: t.strongModelAllowed, extendedOutput: t.extendedOutput, concurrency: Math.max(1, Math.min(16, Number(t.concurrency) || 2)) }
+  } catch { return { concurrency: 2, strongModelAllowed: true, extendedOutput: true } }
+}
+// Spend cap (tokens.ts checkCostCap) is checked before every model call; COST_CAP becomes 429 {code:'COST_CAP'}.
+export function costGate() {
+  try { checkCostCap(whoNow(), als.getStore()?.costCap ?? 0) } catch (e: any) {
+    if (e?.code === 'COST_CAP') throw new HttpError(429, 'COST_CAP', COST_MSG)
+    throw e
+  }
 }
 const whoNow = () => { const st = als.getStore(); return st?.guest ? 'guest' : st?.hosted ? whoHash(st.secrets.filter((k) => k !== st.env.SEARCH_API_KEY).join('|')) : 'local' }
 function tokenGate() { if (overLimit(whoNow(), als.getStore()?.limit ?? DEFAULT_LIMIT)) throw new HttpError(429, 'TOKEN_LIMIT', LIMIT_MSG) }
+// Why the provider stopped (Gemini finishReason, OpenAI finish_reason): rawCall logs it and tells askJson when the reply was cut off by the output cap.
+function finished(reason: unknown) { const c = als.getStore()?.call; if (c && typeof reason === 'string') c.finish = reason.slice(0, 30) }
+const isCut = (f?: string) => f === 'MAX_TOKENS' || f === 'length'
 const thinkUnsupported = new Set<string>()
 
-async function geminiOnce(key: string, model: string, system: string, user: string, tier: Tier, quick = true): Promise<string> {
+async function geminiOnce(key: string, model: string, system: string, user: string, tier: Tier, quick = true, deadline = Date.now() + CALL_BUDGET_MS, useSchema = true): Promise<string> {
   // Flash models: turn off extended "thinking" for speed (the content is checked by code anyway). Pro keeps it.
   const noThink = quick && /flash/.test(model) && !/pro/.test(model) && !thinkUnsupported.has(model)
-  const gen: Record<string, unknown> = { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: capOf(tier) }
+  const info = mcache.getStale('gemini', key).find((m) => m.id === model)
+  const gen: Record<string, unknown> = { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: info ? clampOut(info, capOf(tier)) : capOf(tier) }
+  const sk = als.getStore()?.call?.schema
+  const withSchema = !!sk && useSchema && schemasOn() && !schemaRefused(model)
+  if (withSchema) Object.assign(gen, geminiSchemaFields(SCHEMAS[sk!])) // generationConfig.responseJsonSchema + responseMimeType application/json
   if (noThink) gen.thinkingConfig = { thinkingBudget: 0 }
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
@@ -225,19 +288,27 @@ async function geminiOnce(key: string, model: string, system: string, user: stri
       contents: [{ role: 'user', parts: [{ text: user }] }],
       generationConfig: gen,
     }),
-    signal: AbortSignal.timeout(90000),
+    signal: AbortSignal.timeout(attemptMs(deadline)),
   })
   if (!r.ok) {
     const body = (await r.text()).slice(0, 300)
+    if (withSchema && r.status === 400 && schemaComplaint(body)) { // the model refuses the schema: plain JSON mode from now on, this session
+      refuseSchema(model)
+      return geminiOnce(key, model, system, user, tier, quick, deadline, false)
+    }
     if (noThink && r.status === 400) {
       thinkUnsupported.add(model)
-      return geminiOnce(key, model, system, user, tier, false)
+      return geminiOnce(key, model, system, user, tier, false, deadline, useSchema)
     }
+    if (r.status === 429) { try { observe('gemini', keyHashOf('gemini', key), { model, status: 429, quota: isQuota429(body) }) } catch { /* tier stats are best effort */ } }
     const retryable = [429, 500, 502, 503, 504, 404].includes(r.status)
-    throw new HttpError(retryable ? 503 : 502, retryable ? 'RETRY' : 'LLM_ERROR', `${model} ${r.status}: ${body}`)
+    const err = new HttpError(retryable ? 503 : 502, retryable ? 'RETRY' : 'LLM_ERROR', `${model} ${r.status}: ${body}`)
+    const ra = Number(r.headers?.get?.('retry-after')); if (r.status === 429 && ra > 0) err.retryAfter = ra
+    throw err
   }
   const j: any = await r.json()
-  track('gemini', j)
+  track('gemini', j, model)
+  finished(j?.candidates?.[0]?.finishReason)
   const t = j?.candidates?.[0]?.content?.parts?.map((x: any) => x.text).join('') ?? ''
   if (!t) throw new HttpError(503, 'RETRY', `${model} returned nothing (blocked or empty).`)
   return t
@@ -280,13 +351,15 @@ let lastModel = ''
 async function rawCallInner(env: Record<string, string>, system: string, user: string, tier: Tier): Promise<string> {
   dailyCap(env) // also the token limit
   const deadline = Date.now() + CALL_BUDGET_MS
-  const p = provider(env)
+  const p = providerFor(env, als.getStore()?.call?.kind)
   if (!p) throw new HttpError(503, 'NO_KEY', 'No model key set yet.')
   if (p === 'gemini') {
-    const chain = geminiChain(env, tier, await geminiAvailable(env))
-    const now = Date.now()
-    const live = chain.filter((m) => (cooldown.get(m) ?? 0) <= now)
-    const order = live.length ? [...live, ...chain.filter((m) => !live.includes(m))] : chain
+    const avail = await geminiAvailable(env), discovered = avail.length > 0
+    const chain = geminiChain(env, tier, avail)
+    const H = mcache.health('gemini', env.GEMINI_API_KEY)
+    const live = chain.filter((m) => H.healthy(m))
+    const order0 = live.length ? [...live, ...chain.filter((m) => !live.includes(m))] : chain
+    const order = als.getStore()?.call?.strongOk === false && order0.some((m) => !/pro/.test(m)) ? order0.filter((m) => !/pro/.test(m)) : order0 // a free key keeps to the flash models
     const backup = backupOrder(env, 'gemini').length > 0
     if (backup && !live.length) return backupCall(env, system, user, 'gemini', tier, deadline) // every Gemini model is cooling down: do not hit them again
     let lastErr: any = null
@@ -294,11 +367,12 @@ async function rawCallInner(env: Record<string, string>, system: string, user: s
       if (Date.now() > deadline && lastErr) break
       const t0 = Date.now()
       try {
-        let t = ''
+        let t = '', usedKey = ''
         const keys = geminiKeys(env)
         for (let ki = 0; ki < keys.length; ki++) {
           try {
-            t = await geminiOnce(keys[ki], model, system, user, tier)
+            usedKey = keys[ki]
+            t = await geminiOnce(keys[ki], model, system, user, tier, true, deadline)
             break
           } catch (e: any) {
             if (ki < keys.length - 1 && e instanceof HttpError && e.code === 'RETRY' && / 429:/.test(e.message)) continue // this key is out of quota: try the next one
@@ -306,13 +380,17 @@ async function rawCallInner(env: Record<string, string>, system: string, user: s
           }
         }
         lastModel = model
+        H.record(model, 'ok', Date.now() - t0)
+        try { observe('gemini', keyHashOf('gemini', usedKey), { model, status: 200 }) } catch { /* tier stats are best effort */ }
         log(`[llm] ${model} ok ${Date.now() - t0}ms tier=${tier}`)
         return t
       } catch (e: any) {
         log(`[llm] ${model} FAIL ${Date.now() - t0}ms ${String(e.message).slice(0, 120).replace(/\s+/g, ' ')}`)
         lastErr = e
+        const msg = String(e.message)
+        if (e?.name === 'TimeoutError') H.record(model, 'timeout', Date.now() - t0)
+        else if (e instanceof HttpError && e.code === 'RETRY') H.record(model, / 404:/.test(msg) ? '404' : '429', 0, / 429:/.test(msg) ? e.retryAfter : 45) // 5xx: a short 45s rest
         if (!(e instanceof HttpError) || e.code !== 'RETRY') { if (backup) break; throw e } // a bad key or timeout also tries the backup
-        if (!inHosted()) cooldown.set(model, Date.now() + (/ 404:/.test(e.message) ? 3600_000 : 45_000))
       }
     }
     if (backup) {
@@ -320,6 +398,7 @@ async function rawCallInner(env: Record<string, string>, system: string, user: s
       return backupCall(env, system, user, 'gemini', tier, deadline) // the last error is the honest one to show
     }
     const quota = / 429:/.test(String(lastErr?.message))
+    if (!discovered && !quota) throw new HttpError(503, 'NO_MODEL', NO_LIST_MSG)
     throw new HttpError(
       503,
       quota ? 'QUOTA' : 'BUSY',
@@ -333,15 +412,17 @@ async function rawCallInner(env: Record<string, string>, system: string, user: s
 
 // Usage counters: sizes only, never the text. Real token counts live in server/tokens.ts.
 const usage = { day: '', calls: 0, inChars: 0, outChars: 0 }
-async function rawCall(env: Record<string, string>, system: string, user: string, tier: Tier, o: { kind?: string; cap?: number } = {}): Promise<string> {
+async function rawCall(env: Record<string, string>, system: string, user: string, tier: Tier, o: { kind?: string; cap?: number; sig?: { cut: boolean }; schema?: SchemaKey; strongOk?: boolean } = {}): Promise<string> {
   system = 'Write all learner-facing text in English only, whatever language the learner typed. This app supports English only.\n\n' + system
   const t0 = Date.now()
   const st = als.getStore()
-  const call: NonNullable<Req['call']> = { seen: false, cap: o.cap ?? TOKENS[tier], kind: o.kind ?? st?.kind ?? 'other', provider: provider(env) || 'unknown' }
+  const call: NonNullable<Req['call']> = { seen: false, cap: o.cap ?? TOKENS[tier], kind: o.kind ?? st?.kind ?? 'other', provider: providerFor(env, o.kind ?? st?.kind) || 'unknown', schema: o.schema, strongOk: o.strongOk }
   const note = (ok: boolean, out: string, code = '') => { if (!st?.hosted) logCall({ type: call.kind, provider: call.provider, model: ok ? lastModel : '', tokensIn: call.tin ?? estimateTokens(system.length + user.length), tokensOut: call.tout ?? estimateTokens(out.length), estimated: !call.seen, charsIn: system.length + user.length, charsOut: out.length, ms: Date.now() - t0, ok, code }) } // sizes only, for the learner's "What was sent" list
   let out: string
   try { out = await (st ? als.run({ ...st, call }, () => rawCallInner(env, system, user, tier)) : rawCallInner(env, system, user, tier)) } catch (e: any) { note(false, '', e?.code); throw e }
   note(true, out)
+  if (call.finish) log(`[llm] finish=${call.finish} cap=${call.cap} kind=${call.kind}`)
+  if (o.sig) o.sig.cut = isCut(call.finish)
   if (!call.seen) recordTokens(whoNow(), call.provider, call.kind, estimateTokens(system.length + user.length), estimateTokens(out.length), true) // the reply carried no counts: characters / 4, marked as an estimate
   const day = new Date().toISOString().slice(0, 10)
   if (usage.day !== day) Object.assign(usage, { day, calls: 0, inChars: 0, outChars: 0 })
@@ -353,47 +434,105 @@ async function rawCall(env: Record<string, string>, system: string, user: string
 }
 
 // OpenRouter and NVIDIA both speak the OpenAI chat format, so one caller serves both.
-async function compatCall(url: string, label: string, key: string, model: string, system: string, user: string, tier: Tier, extra: object = {}): Promise<string> {
-  const call = (json: boolean) => fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], ...(json ? { response_format: { type: 'json_object' } } : {}), temperature: 0.4, max_tokens: capOf(tier), ...extra }),
-    signal: AbortSignal.timeout(120000),
-  })
-  let r = await call(true)
-  if (r.status === 400) r = await call(false) // some models reject JSON mode; askJson still parses the text
-  if (r.status === 429) throw new HttpError(429, 'RATE', `${label} is rate-limited. Wait a moment and try again.`)
+async function compatCall(url: string, label: string, key: string, model: string, system: string, user: string, tier: Tier, extra: object = {}, o: { deadline?: number; H?: Health; info?: ModelInfo } = {}): Promise<string> {
+  const deadline = o.deadline ?? Date.now() + CALL_BUDGET_MS, t0 = Date.now()
+  let cap = o.info ? clampOut(o.info, capOf(tier)) : capOf(tier)
+  const sk = als.getStore()?.call?.schema
+  const schemaOk = !!sk && label === 'openrouter' && schemasOn() && !schemaRefused(model) && supportsJsonSchema(o.info ?? model)
+  type Mode = 'schema' | 'json' | 'plain'
+  const call = async (mode: Mode) => {
+    try {
+      return await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], ...(mode === 'schema' ? { response_format: openrouterFormat(SCHEMAS[sk!]) } : mode === 'json' ? { response_format: { type: 'json_object' } } : {}), temperature: 0.4, max_tokens: cap, ...extra }),
+        signal: AbortSignal.timeout(attemptMs(deadline)),
+      })
+    } catch (e: any) { if (e?.name === 'TimeoutError' || e?.name === 'AbortError') o.H?.record(model, 'timeout', Date.now() - t0); throw e }
+  }
+  const first: Mode = schemaOk ? 'schema' : 'json'
+  let r = await call(first)
+  if (r.status === 400) {
+    // A token or context complaint is fixed with a smaller cap, not by dropping JSON mode. A schema complaint: plain JSON mode, remembered for this model. Other 400s: some models reject JSON mode; askJson still parses the text.
+    const body = (await r.text()).slice(0, 400)
+    if (/max_tokens|max_completion_tokens|context|too (long|many)|maximum/i.test(body) && !(first === 'schema' && schemaComplaint(body))) {
+      cap = Math.max(512, Math.floor(cap / 2))
+      log(`[llm] ${label} ${model} 400 on token limit, retrying once with cap=${cap}`)
+      r = await call(first)
+    } else if (first === 'schema') {
+      refuseSchema(model)
+      log(`[llm] ${label} ${model} 400 with a schema, retrying once with plain JSON mode`)
+      r = await call('json')
+      if (r.status === 400) r = await call('plain')
+    } else r = await call('plain')
+  }
+  if (r.status === 429) {
+    const ra = Number(r.headers?.get?.('retry-after'))
+    o.H?.record(model, '429', 0, ra > 0 ? ra : undefined)
+    try { observe(label, keyHashOf(label, key), { model, status: 429, quota: isQuota429(await r.clone().text().catch(() => '')) }) } catch { /* tier stats are best effort */ }
+    const e = new HttpError(429, 'RATE', `${label} is rate-limited. Wait a moment and try again.`); if (ra > 0) e.retryAfter = ra
+    throw e
+  }
+  if (r.status === 404) o.H?.record(model, '404')
   if (!r.ok) throw new HttpError(502, 'LLM_ERROR', `${label} ${r.status}: ${(await r.text()).slice(0, 300)}`)
   const j: any = await r.json()
-  track(label, j)
+  track(label, j, model)
+  finished(j?.choices?.[0]?.finish_reason)
   const text = j?.choices?.[0]?.message?.content
   if (j?.error || typeof text !== 'string' || !text) throw new HttpError(502, 'LLM_ERROR', `${label} returned no answer.`)
+  o.H?.record(model, 'ok', Date.now() - t0)
+  try { observe(label, keyHashOf(label, key), { model, status: 200 }) } catch { /* tier stats are best effort */ }
   lastModel = `${label}:${model}`
   return text
 }
 
-// OPENROUTER_MODEL may list several models (comma separated): they are tried in order until one answers.
-async function openrouterCall(env: Record<string, string>, system: string, user: string, tier: Tier, deadline = Date.now() + CALL_BUDGET_MS): Promise<string> {
-  const models = pickModels(env.OPENROUTER_MODEL, env.OPENROUTER_STRONG_MODEL, tier)
-  if (!models.length || !env.OPENROUTER_API_KEY) throw new HttpError(503, 'NO_MODEL', 'Set an OpenRouter model name first.')
+// One chain for OpenRouter and NVIDIA. "auto" (or empty): rank the provider's free text models and let Health order them (writer for strong calls,
+// worker for fast ones); a learner-set strong model leads the writer chain. Typed names work as before, minus any that are cooling down.
+const COMPAT = {
+  openrouter: { url: 'https://openrouter.ai/api/v1/chat/completions', key: 'OPENROUTER_API_KEY', model: 'OPENROUTER_MODEL', strong: 'OPENROUTER_STRONG_MODEL', extra: {}, dflt: undefined as string | undefined },
+  nvidia: { url: 'https://integrate.api.nvidia.com/v1/chat/completions', key: 'NVIDIA_API_KEY', model: 'NVIDIA_MODEL', strong: 'NVIDIA_STRONG_MODEL', extra: { chat_template_kwargs: { enable_thinking: false } }, dflt: 'nvidia/nemotron-3-ultra-550b-a55b' }, // dflt: last resort only, when the model list cannot be fetched; thinking off: the reasoning stream would only slow lessons
+}
+async function compatRun(p: 'openrouter' | 'nvidia', env: Record<string, string>, system: string, user: string, tier: Tier, deadline: number): Promise<string> {
+  const c = COMPAT[p], key = env[c.key] ?? ''
+  if (!key) throw new HttpError(503, 'NO_MODEL', `Set an ${p === 'nvidia' ? 'NVIDIA' : 'OpenRouter'} key first.`)
+  const H = mcache.health(p, key)
+  let infos: ModelInfo[] = []
+  let models: string[] = []
+  let lastResort = false
+  const typed = env[c.model]
+  if (isAuto(typed)) {
+    infos = rank(await discover(p, key, { cache: mcache }))
+    const role = tier === 'strong' ? 'writer' : 'worker'
+    const strong = (env[c.strong] ?? '').split(',').map((s) => s.trim()).find((s) => s && !isAuto(s))
+    models = H.pick(infos, role, strong)
+    if (!models.length) models = infos.slice(0, MAX_MODELS).map((m) => m.id) // all cooling down: try them anyway
+    if (models.length) lastPick = { ...lastPick, [role]: models }
+    else { models = pickModels(c.dflt, env[c.strong], tier).filter((m) => !isAuto(m)); lastResort = models.length > 0 } // discovery failed: the built-in model, with a clear error if it fails too
+  } else {
+    models = pickModels(typed, env[c.strong], tier)
+    const live = models.filter((m) => H.healthy(m))
+    if (live.length) models = live
+  }
+  if (!models.length) throw new HttpError(503, 'NO_MODEL', p === 'nvidia' ? 'Set an NVIDIA model name first.' : 'Set an OpenRouter model name first, or auto.')
   let last: unknown
   for (const m of models) {
     if (last && Date.now() > deadline) break
-    try { return await compatCall('https://openrouter.ai/api/v1/chat/completions', 'openrouter', env.OPENROUTER_API_KEY, m, system, user, tier) } catch (e) { last = e }
+    try { return await compatCall(c.url, p, key, m, system, user, tier, c.extra, { deadline, H, info: infos.find((i) => i.id === m) }) } catch (e) { last = e }
   }
+  if (lastResort && !(last instanceof HttpError && (last.code === 'RATE' || last.code === 'TOKEN_LIMIT' || last.code === 'COST_CAP'))) throw new HttpError(503, 'NO_MODEL', `Could not list the ${p === 'nvidia' ? 'NVIDIA' : 'OpenRouter'} models for your key, and the built-in fallback model did not answer. Check the key and your connection, or set ${c.model} in .env.local to a model name.`)
   throw last
 }
 
-const NVIDIA_DEFAULT = 'nvidia/nemotron-3-ultra-550b-a55b'
-async function nvidiaCall(env: Record<string, string>, system: string, user: string, tier: Tier, deadline = Date.now() + CALL_BUDGET_MS): Promise<string> {
-  // Thinking off: lessons and answers are checked by code, and the reasoning stream would only slow them.
-  let last: unknown
-  for (const m of pickModels(env.NVIDIA_MODEL || NVIDIA_DEFAULT, env.NVIDIA_STRONG_MODEL, tier)) {
-    if (last && Date.now() > deadline) break
-    try { return await compatCall('https://integrate.api.nvidia.com/v1/chat/completions', 'nvidia', env.NVIDIA_API_KEY, m, system, user, tier, { chat_template_kwargs: { enable_thinking: false } }) } catch (e) { last = e }
-  }
-  throw last
+// askJson calls this when a model's reply was not valid JSON twice: two such misses rest that model for a day.
+function noteJsonFail(env: Record<string, string>) {
+  const [p, ...rest] = lastModel.split(':'), id = rest.join(':')
+  if ((p === 'openrouter' || p === 'nvidia') && env[COMPAT[p].key] && id) mcache.health(p, env[COMPAT[p].key]).record(id, 'json_fail')
+  else if (!rest.length && env.GEMINI_API_KEY && lastModel) mcache.health('gemini', env.GEMINI_API_KEY).record(lastModel, 'json_fail')
 }
+
+// OPENROUTER_MODEL may list several models (comma separated): they are tried in order until one answers.
+export const openrouterCall = (env: Record<string, string>, system: string, user: string, tier: Tier, deadline = Date.now() + CALL_BUDGET_MS) => compatRun('openrouter', env, system, user, tier, deadline)
+export const nvidiaCall = (env: Record<string, string>, system: string, user: string, tier: Tier, deadline = Date.now() + CALL_BUDGET_MS) => compatRun('nvidia', env, system, user, tier, deadline)
 
 // Any OpenAI-compatible provider. No response_format (many reject it; askJson parses the text). Some newer models refuse a custom
 // temperature or "max_tokens": on a 400 the request is repeated once without temperature and with max_completion_tokens.
@@ -409,7 +548,7 @@ export async function customCall(env: Record<string, string>, system: string, us
       if (r.status === 429) throw new HttpError(429, 'RATE', 'Your provider is rate-limiting this key. Wait a moment and try again.')
       if (r.status < 200 || r.status >= 300) throw new HttpError(502, 'LLM_ERROR', `custom provider answered ${r.status}`) // never the provider's body
       let text: unknown
-      try { const j = JSON.parse(r.body); track('custom', j); text = j?.choices?.[0]?.message?.content } catch { /* falls through */ }
+      try { const j = JSON.parse(r.body); track('custom', j, model); finished(j?.choices?.[0]?.finish_reason); text = j?.choices?.[0]?.message?.content } catch { /* falls through */ }
       if (typeof text !== 'string' || !text) throw new HttpError(502, 'LLM_ERROR', 'custom provider returned no answer.')
       lastModel = `custom:${model}`
       return text
@@ -438,6 +577,7 @@ let capDay = ''
 let capCount = 0
 function dailyCap(env: Record<string, string>) {
   tokenGate()
+  costGate()
   const st = als.getStore()
   if (st?.hosted) { // hosted: a per-key cap (LEARNOS_USER_CAP), not a shared one
     if (keyCapHit(st.secrets.filter((k) => k !== st.env.SEARCH_API_KEY).join('|'))) throw new HttpError(429, 'DAILY_CAP', 'You reached your daily limit of model calls for your key. It resets tomorrow.')
@@ -451,7 +591,7 @@ function dailyCap(env: Record<string, string>) {
 let active = 0
 const waiters: Array<() => void> = []
 async function limited<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= 2) await new Promise<void>((r) => waiters.push(r))
+  if (active >= policyNow().concurrency) await new Promise<void>((r) => waiters.push(r))
   active++
   try {
     try {
@@ -471,26 +611,65 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
 
 // Ask for JSON; if it does not parse, retry once with a stricter reminder. In saver mode a strong request runs on the normal model unless keepStrong;
 // the output ceiling still follows the size of the request, not the cheaper model.
-async function askJson(system: string, user: string, tier: Tier = 'fast', o: { kind?: string; cap?: number; keepStrong?: boolean } = {}): Promise<any> {
+const CHEAP_KINDS = new Set(['check', 'judge', 'sameq', 'bridge', 'explainback'])
+async function askJson(system: string, user: string, tier: Tier = 'fast', o: { kind?: string; cap?: number; keepStrong?: boolean; schema?: SchemaKey } = {}): Promise<any> {
   const env = getEnv()
-  const use = effTier(als.getStore()?.saver ?? true, tier, o.keepStrong)
-  const opts = { kind: o.kind, cap: o.cap ?? TOKENS[tier] }
-  const first = await limited(() => rawCall(env, system, user, use, opts))
-  try {
-    return parseJson(first)
-  } catch {
-    const second = await limited(() => rawCall(env, system, user + '\n\nYour previous reply was not valid JSON. Reply with ONLY the JSON object.', use, opts))
-    try {
-      return parseJson(second)
-    } catch {
-      throw new HttpError(502, 'BAD_JSON', 'Model did not return valid JSON twice.')
-    }
+  const pol = policyNow(o.kind)
+  // Outline, lessons and repair may use the stronger model (when the key's tier allows it); check, judge, same-question and bridge calls always use the cheapest.
+  const use: Tier = !pol.strongModelAllowed || (o.kind && CHEAP_KINDS.has(o.kind)) ? 'fast' : effTier(als.getStore()?.saver ?? true, tier, o.keepStrong)
+  const base = o.cap ?? TOKENS[tier]
+  const sig = { cut: false }
+  const run = (u: string, cap: number) => limited(() => rawCall(env, system, u, use, { kind: o.kind, cap, sig, schema: o.schema, strongOk: pol.strongModelAllowed }))
+  const first = await run(user, base)
+  if (!sig.cut) try { return parseJson(first) } catch { /* retry below */ }
+  // A reply cut off by the output cap is retried once with a higher cap (x1.5, at most 32768); a provider that refuses it gets the default cap once.
+  const wasCut = sig.cut
+  const raised = wasCut ? Math.min(32768, Math.round(base * 1.5)) : base
+  const again = user + '\n\nYour previous reply was not valid JSON. Reply with ONLY the JSON object.'
+  let second: string
+  try { second = await run(again, raised) } catch (e) {
+    if (!(raised > base && e instanceof HttpError && e.code === 'LLM_ERROR' && /\b400\b/.test(e.message))) throw e
+    second = await run(again, base)
   }
+  if (sig.cut) throw new HttpError(502, 'TRUNCATED', 'The lesson was cut off. Try Rebuild this lesson, or pick a model with a longer reply limit.')
+  try { return parseJson(second) } catch { noteJsonFail(env); throw new HttpError(502, 'BAD_JSON', 'Model did not return valid JSON twice.') }
 }
 const small = { cap: SMALL_TOKENS }
 
+// The outline reply must have the shape the client reads. Returns a plain-words problem, or '' when fine (a clarifying question, ok:false, needs no concepts).
+const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x)
+export function outlineProblem(out: unknown): string {
+  if (!isObj(out)) return 'not an object'
+  if (out.ok === false) return typeof out.clarify === 'string' || out.clarify == null ? '' : 'clarify is not text'
+  if (!Array.isArray(out.concepts)) return 'concepts is not a list'
+  if (out.title !== undefined && typeof out.title !== 'string') return 'title is not text'
+  if (out.intent !== undefined && out.intent !== null && !isObj(out.intent)) return 'intent is not an object'
+  const good = out.concepts.filter((c: unknown) => isObj(c) && typeof c.title === 'string' && c.title.trim())
+  if (!good.length) return out.concepts.length ? 'no concept has a title' : 'concepts is empty'
+  return ''
+}
+// Only well-formed concepts, at most CAPS.concepts, each with text fields as text and prereqs as a short list of text.
+function cleanConcepts(list: any[]): any[] {
+  return list.filter((c) => isObj(c) && typeof c.title === 'string' && c.title.trim()).slice(0, CAPS.concepts).map((c) => ({ ...c, id: typeof c.id === 'string' ? c.id : c.id != null ? String(c.id) : c.id, ...(c.prereqs !== undefined ? { prereqs: Array.isArray(c.prereqs) ? c.prereqs.filter((x: unknown) => typeof x === 'string').slice(0, CAPS.prereqs) : [] } : {}) }))
+}
+// One retry with a reminder; then a clear 502. Never a 200 with garbage.
+async function askOutline(system: string, user: string, tier: Tier, o: { keepStrong?: boolean; schema?: SchemaKey; round?: number }): Promise<any> {
+  const { round, ...ask } = o
+  const late = (round ?? 0) >= 1
+  let out = await askJson(system, user, tier, ask)
+  if (!late && isObj(out) && Array.isArray(out.questions) && out.questions.length && !(Array.isArray(out.concepts) && out.concepts.length)) return out // the model asks instead of planning: the handler turns it into a question panel (round 0 only)
+  let why = outlineProblem(out)
+  if (why) {
+    log(`[outline] bad shape (${why}), retrying once`)
+    out = await askJson(system, user + `\n\nYour previous reply was not a usable plan (${why}). Reply with ONLY the JSON object: "title" as text and "concepts" as a non-empty list of {id, title, oneLine, term, prereqs}.` + (late ? ' Do not ask questions; for anything unsure choose sensibly and list it in "assumed".' : ''), tier, ask)
+    why = outlineProblem(out)
+  }
+  if (why) throw new HttpError(502, 'BAD_SHAPE', why === 'concepts is empty' ? 'The model returned an empty plan twice. Try again, or pick a different model.' : 'The model returned a plan in the wrong shape twice. Try again, or pick a different model.')
+  return out
+}
+
 // Body size caps in bytes: 200 KB everywhere, 1 MB for outline (pasted material).
-export const bodyCap = (name: string) => (name === 'outline' ? 1_000_000 : name === 'data' ? DATA_MAX + 1024 : name === 'share' ? SHARE_MAX + 1024 : 200_000)
+export const bodyCap = (name: string) => (name === 'outline' ? 1_000_000 : name === 'data' ? DATA_MAX + 1024 : name === 'datapatch' ? PATCH_MAX + 1024 : name === 'share' ? SHARE_MAX + 1024 : 200_000)
 export const overCap = (received: number, cap: number) => received > cap
 // Object.hasOwn so 'constructor' or '__proto__' are not endpoints.
 export const findHandler = (name: string) => (Object.hasOwn(handlers, name) ? handlers[name] : undefined)
@@ -528,9 +707,70 @@ function readBody(req: IncomingMessage, cap: number): Promise<any> {
   })
 }
 
+// Terms each rung's questions used before the lesson explained them (same "taught so far" text seal.ts uses). Call BEFORE sealConcept, which drops those items.
+export function undefinedByRung(raw: any, taught?: string, seed = '', ctx: SealCtx = {}): Map<number, string[]> {
+  const m = new Map<number, string[]>()
+  const vocab = screenRungs((raw?.rungs ?? []).filter((r: any) => r && typeof r === 'object'), { title: raw?.title, ...ctx.concept }, { later: ctx.later, earlierTerms: ctx.earlierTerms, seed, taught }) // the same teach-before-ask check seal.ts applies
+  let earlier = taught ?? seed
+  for (const r of raw?.rungs ?? []) {
+    if (!r || !Array.isArray(r.items)) continue
+    if (taught === undefined) earlier += ` ${typeof r.explanation === 'string' ? r.explanation : ''} ${Array.isArray(r.terms) ? r.terms.map((t: any) => `${t?.term ?? ''} ${t?.plain ?? ''}`).join(' ') : ''}`
+    m.set(r.rung, [...new Set<string>([...r.items.flatMap((i: any) => undefinedTerms(i, earlier)), ...(vocab.get(r)?.bad ?? [])])].slice(0, 12))
+  }
+  return m
+}
+// One retry, only for sealed rungs flagged needsRetry. Other rungs and their keys stay as they are; retried rungs get fresh keys from sealing.
+export async function retryThin(out: any, bad: Map<number, string[]>, ask: (rungs: number[], note: string) => Promise<any>, seal: (x: any) => any = sealConcept): Promise<void> {
+  const flagged = (out?.rungs ?? []).filter((r: any) => r?.needsRetry)
+  if (!flagged.length) return
+  const nums = flagged.map((r: any) => r.rung)
+  const terms = [...new Set(nums.flatMap((n: number) => bad.get(n) ?? []))]
+  const notes = [...new Set(flagged.flatMap((r: any) => (Array.isArray(r.retryNotes) ? r.retryNotes : [])))] as string[]
+  const teach = terms.length || !notes.length ? `Your previous questions used terms the lesson had not explained: ${terms.join(', ') || 'some terms'}. Expand the explanation to teach every one of these terms first (story order: everyday thing, its limit, the fixing idea, then the name), keeping everything already taught and adding more; never shorten or delete teaching and never drop questions to fix this. Questions are drawn from what was taught, so only if a term truly cannot be taught here, rewrite that one question using words already explained.` : 'Keep all the teaching already written and rewrite the questions to fix this.'
+  const again = await ask(nums, `${notes.join(' ')} ${teach}`.trim()).catch(() => null)
+  const sealed = Array.isArray(again?.rungs) ? seal({ ...again, rungs: again.rungs.filter((x: any) => nums.includes(x?.rung)) }) : null
+  for (const r of flagged) {
+    const n = sealed?.rungs?.find((x: any) => x.rung === r.rung)
+    const best = n && (n.items?.length ?? 0) > (r.items?.length ?? 0) ? n : r
+    delete best.needsRetry
+    delete best.retryNotes
+    if ((best.items?.length ?? 0) < 2) best.thin = true // the UI says: few questions, use Rebuild this lesson
+    out.rungs[out.rungs.indexOf(r)] = best
+  }
+}
+
 const clip = (s: unknown, n: number) => String(s ?? '').slice(0, n)
+// The client's "what the learner read" brief is untrusted data: only known fields, control characters removed, everything clipped, total <= 4000 chars.
+// `text` (also what term grounding compares against) is the clipped JSON; answer-like fields are never read from it.
+export function cleanTaught(t: any): { text: string; block: string } | null {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null
+  const s = (v: unknown, n: number) => clip(typeof v === 'string' ? v : '', n).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim()
+  const list = (v: unknown, n: number, m: number) => (Array.isArray(v) ? v.slice(0, n).map((x) => s(x, m)).filter(Boolean) : [])
+  const o = {
+    explanation: '',
+    terms: (Array.isArray(t.terms) ? t.terms.slice(0, 12) : []).map((x: any) => ({ term: s(x?.term, 60), plain: s(x?.plain, 200) })).filter((x: { term: string }) => x.term),
+    figures: (Array.isArray(t.figures) ? t.figures.slice(0, 6) : []).map((x: any) => ({ title: s(x?.title, 60) })).filter((x: { title: string }) => x.title),
+    formulas: list(t.formulas, 4, 200),
+    misconceptions: list(t.misconceptions, 8, 200),
+    itemTypes: list(t.itemTypes, 4, 20),
+  }
+  const rest = JSON.stringify(o).length
+  o.explanation = s(t.explanation, Math.max(0, Math.min(3000, 3900 - rest)))
+  if (!o.explanation && !o.terms.length) return null
+  const text = JSON.stringify(o).slice(0, 4000)
+  return { text, block: '\n<<<TAUGHT\n' + fence(text, 'TAUGHT') + '\nTAUGHT>>>' }
+}
 // intent passes through as sent; only `place` is forced to a short string
 const withPlace = (i: any) => (i && typeof i === 'object' && i.place != null ? { ...i, place: clip(i.place, 80) } : i)
+
+// The concept call's user text, ordered stable -> volatile (system prompt is byte-stable and goes first, in the system slot):
+// course part + LEARNED, then this concept + SOURCES/WEB, then alreadyAsked, variation, TAUGHT, weak and any retry note.
+export function conceptUser(p: { course: object; learned: string; concept: object; sources: string; asked: object; variation?: object; taught: string; weak: string; retry?: string }): string {
+  // Course title, intent and concept text were written by a model (or typed): they go in as fenced data. Our own controls (rungsRequested, itemCount...) stay plain.
+  const { concept, motive, previousConcept, ...ctl } = p.concept as Record<string, unknown>
+  const text = (tag: string, v: unknown) => `<<<${tag}\n${fence(JSON.stringify(v), tag)}\n${tag}>>>`
+  return text('COURSE', p.course) + p.learned + '\n' + text('CONCEPT', { concept, ...(motive ? { motive } : {}), ...(previousConcept ? { previousConcept } : {}) }) + '\n' + JSON.stringify(ctl) + p.sources + '\n' + JSON.stringify({ ...p.asked, ...(p.variation ? { variation: p.variation } : {}), ...(p.retry ? { retryNote: p.retry } : {}) }) + p.taught + p.weak
+}
 
 const storyCache = new Map<string, { at: number; v: unknown }>()
 
@@ -542,13 +782,54 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     const depth = ['basic', 'medium', 'advanced', 'ultra'].includes(b.depth) ? b.depth : 'auto'
     // With no syllabus pasted, look up what such a course really contains. Optional: any failure leaves the plan exactly as before.
     const env = getEnv()
-    const wantResearch = !material && provider(env) === 'gemini' && env.RESEARCH !== 'off'
+    const answers = cleanAnswers(b.answers)
+    const round = Object.keys(answers).length ? 1 : 0
+    // The learner's own course description (untrusted, client-sent): whitelisted here. When they chose their typed line over it (conflict answer), it is dropped.
+    const sy0 = cleanSyllabus(b.syllabus)
+    const sy = sy0 && !droppedSyllabus(answers, query) ? sy0 : null
+    const conflict = syllabusConflict(query, sy, answers)
+    if (conflict) return { ok: false, clarify: conflict.ask, options: [], intent: undefined, title: '', concepts: [], asks: [conflict] } // blocking: asked before any plan is made
+    const wantResearch = !material && !sy && provider(env) === 'gemini' && env.RESEARCH !== 'off'
     if (wantResearch) { if (inHosted()) dailyCap(env); else tokenGate() } // the research lookup is a model call too
-    const found = wantResearch ? await research(geminiKeys(env), 'gemini-flash-lite-latest', query, fetch, (j) => track('gemini', j)).catch(() => null) : null
+    const found = wantResearch ? await research(geminiKeys(env), await geminiFast(env), query, fetch, (j) => track('gemini', j)).catch(() => null) : null
     // No Gemini research (other provider, or it found nothing): try the learner's own search key.
-    const web = !material && !found && searchCfg(env) ? await searchSafe(env, `${query} course syllabus curriculum topics`) : []
-    const out = await askJson(OUTLINE_SYSTEM, JSON.stringify({ learnerTyped: query, chosenDepth: depth }) + (material ? '\n<<<MATERIAL\n' + fence(material, 'MATERIAL') + '\nMATERIAL>>>' : '') + (found ? '\n<<<RESEARCH\n' + fence(found.modules, 'RESEARCH') + '\nRESEARCH>>>' : '') + (web.length ? '\n<<<WEB\n' + fence(web.slice(0, 6).map((h) => `${h.title}: ${h.snippet}`).join('\n\n'), 'WEB') + '\nWEB>>>' : ''), 'fast')
-    if (!out || typeof out !== 'object') return out
+    const web = !material && !sy && !found && searchCfg(env) ? await searchSafe(env, `${query} course syllabus curriculum topics`).then((h) => (h.length ? h : searchSafe(env, fallbackQuery(query)))) : []
+    const learned = cleanLearned(b.learned)
+    const previous = cleanPrevious(b.previous)
+    // A pasted list is the learner's syllabus: split into topics (with their numbering) and context lines (course title, institution, level), sent apart.
+    const parsed = material ? splitTopics(material, query) : null
+    const lineCount = material.split('\n').filter((l) => l.trim()).length
+    const list = parsed && parsed.topics.length >= 3 && (parsed.topics.length + parsed.context.length) / Math.max(1, lineCount) >= 0.6 ? parsed : null
+    const shown = list ? list.items.map((i) => `${'  '.repeat(i.level - 1)}${i.number ? i.number + ' ' : ''}${i.title}`).join('\n') : material
+    const about = list && list.context.length ? '\n<<<ABOUT\n' + fence(list.context.join('\n'), 'ABOUT') + '\nABOUT>>>' : ''
+    const out = await askOutline(OUTLINE_SYSTEM, JSON.stringify({ learnerTyped: query, chosenDepth: depth }) + learnedBlock(learned, fence) + previousBlock(previous, fence) + (sy ? syllabusBlock(sy, fence) : '') + answersBlock(answers, fence) + (material ? '\n<<<MATERIAL\n' + fence(shown, 'MATERIAL') + '\nMATERIAL>>>' : '') + about + (found ? '\n<<<RESEARCH\n' + fence(found.modules, 'RESEARCH') + '\nRESEARCH>>>' : '') + (web.length ? '\n<<<WEB\n' + fence(web.slice(0, 6).map((h) => `${h.title}: ${h.snippet}`).join('\n\n'), 'WEB') + '\nWEB>>>' : ''), lessonCall(als.getStore()?.bestLessons ?? true).tier, { keepStrong: lessonCall(als.getStore()?.bestLessons ?? true).keepStrong, schema: 'outline', round })
+    const asked = (blocking: boolean) => modelAsks(out.questions, answers, round, 'outline', blocking)
+    if (!Array.isArray(out.concepts) || !out.concepts.length) {
+      const asks = asked(true) // no plan came back, only questions: they block
+      if (out.ok === false || asks.length) return { ...out, ok: false, clarify: typeof out.clarify === 'string' && out.clarify ? out.clarify : asks[0]?.ask ?? null, options: Array.isArray(out.options) ? out.options : [], concepts: [], ...(asks.length ? { asks } : {}) }
+    }
+    if (Array.isArray(out.concepts)) out.concepts = cleanConcepts(out.concepts)
+    if (Array.isArray(out.concepts)) keepWas(out.concepts, previous)
+    if (Array.isArray(out.concepts)) for (const c of out.concepts) if (c && typeof c === 'object') { const l = keepLinked(c.linked, learned); if (l) c.linked = l; else delete c.linked } // only entries really sent
+    // Code, not hope: repair prerequisites, merge repeats, file the learner's topics inside their modules, keep research extras last.
+    if (Array.isArray(out.concepts)) {
+      const opts = { items: list?.items, depth: typeof depth === 'string' ? depth : undefined }
+      let planned = finishOutline(out.concepts, opts)
+      if (found && planned.length) {
+        const intent = out.intent ?? {}
+        const filled = await fillFromResearch(planned, found.modules, (text, existing) => askJson(COMPARE_SYSTEM, JSON.stringify({ stage: clip(intent.stage, 20), level: clip(intent.level, 60), course: clip(out.title, 200), existing }) + '\n<<<OUTLINE\n' + fence(text, 'OUTLINE') + '\nOUTLINE>>>', 'fast', { schema: 'compare' })).catch(() => ({ list: planned, called: false }))
+        planned = filled.called ? finishOutline(filled.list, { ...opts, listed: list?.topics }) : planned
+      }
+      out.concepts = sy ? mapSyllabus(planned, sy) : planned.map((c) => { const { outcomes: _o, prep: _p, ...rest } = c as Record<string, unknown>; return rest as typeof c }) // with a description: every topic and outcome ends up in a concept
+    }
+    const extra = {
+      ...(sy ? { syllabus: { ...sy, excerpt: '' } } : {}), // the excerpt (up to 12000 chars) is not echoed back
+      ...(sy && earliestExamDate(sy.examDates) ? { examDate: earliestExamDate(sy.examDates) } : {}),
+      ...(() => { const asks = mergeAsks(((r) => (r ? [r] : []))(regionAsk(out.intent, answers)), asked(false)); return asks.length ? { asks } : {} })(),
+      ...(() => { const sent = new Set(Object.keys(answers).filter((k) => answers[k] === BEST)); const a = cleanAssumed(out.assumed, sent); return a.length ? { assumed: a } : {} })(),
+    }
+    delete out.questions; delete out.assumed
+    if (Object.keys(extra).length) Object.assign(out, extra)
     return found ? { ...out, basis: found.basis, chip: found.chip } : web.length ? { ...out, basis: web.slice(0, 6).map((h) => ({ title: h.title, url: h.url })) } : out
   },
   async concept(b) {
@@ -556,36 +837,73 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     const saver = als.getStore()?.saver ?? true
     const asked: string[] = Array.isArray(b.alreadyAsked) ? b.alreadyAsked.slice(-60).map((x: unknown) => clip(x, 200)) : []
     const profile = profileOf(b, saver)
-    const payload = {
-      intent: withPlace(b.intent),
-      course: clip(b.title, 200),
-      concept: b.concept,
-      earlierConcepts: (b.earlier ?? []).slice(0, 8),
+    const learned = asked.length ? [] : cleanLearned(b.learned) // first lesson only, not More/Review
+    const cm = b.concept && typeof b.concept === 'object' && !Array.isArray(b.concept) ? b.concept : {}
+    const { motive: rawMotive, visual: rawVisual, ...cpt } = cm
+    // Syllabus outcomes this concept covers (their words, clipped) and the learner's answers to earlier questions: both are data, fenced below.
+    const outs: string[] = (Array.isArray(cpt.outcomes) ? cpt.outcomes : []).slice(0, 6).map((x: unknown) => clip(typeof x === 'string' ? x : '', 240).trim()).filter(Boolean)
+    if (outs.length) cpt.outcomes = outs; else delete cpt.outcomes
+    const answers = cleanAnswers(b.answers)
+    const answersBlk = answersBlock(answers, fence)
+    const motive = rawMotive && typeof rawMotive === 'object' && clip(rawMotive.limit, 200).trim() ? { from: clip(rawMotive.from, 120), limit: clip(rawMotive.limit, 200) } : undefined
+    const visual = rawVisual === 'curve' || rawVisual === 'waveform' || rawVisual === 'schematic' ? (rawVisual as 'curve' | 'waveform' | 'schematic') : null // picks one figure-shape tail for the prompt
+    const strList = (v: unknown, n: number) => (Array.isArray(v) ? v.slice(0, n).map((x) => clip(x, 60).trim()).filter(Boolean) : [])
+    // Server-only: never sent to the model. Later concepts' titles/terms and terms earlier concepts taught feed the teach-before-ask check in seal.ts.
+    const sealCtx: SealCtx = { later: strList(b.later, 40), earlierTerms: strList(b.earlierTerms, 40), concept: { title: clip(cm.title, 120), term: clip(cm.term, 120) }, motive }
+    const prevTitle = Array.isArray(b.earlier) && b.earlier.length ? clip(b.earlier[b.earlier.length - 1], 120) : ''
+    // Payload order is stable -> volatile so a provider's prompt cache can reuse the start: course part, then this concept, then what changes per call.
+    const coursePart = { intent: withPlace(b.intent), course: clip(b.title, 200), earlierConcepts: (b.earlier ?? []).slice(0, 8) }
+    const conceptPart = {
+      concept: b.concept && typeof b.concept === 'object' && !Array.isArray(b.concept) ? cpt : b.concept,
+      ...(motive && !asked.length ? { motive, ...(prevTitle ? { previousConcept: prevTitle } : {}) } : {}),
       rungsRequested: rungs,
-      ...(extendedLesson(b.depth, rungs, saver, asked.length) ? { extended: true } : {}),
-      alreadyAsked: saver ? asked.slice(-25).map((x) => clip(x, 120)) : asked, // the full list still feeds the word check below
+      ...(extendedLesson(b.depth, rungs, saver, asked.length) && policyNow().extendedOutput ? { extended: true } : {}),
+      ...(cleanReteach(b.reteach) ? { reteach: cleanReteach(b.reteach) } : {}),
       ...(b.itemCount != null && Number.isFinite(Number(b.itemCount)) ? { itemCount: Math.min(6, Math.max(2, Math.round(Number(b.itemCount)))) } : {}),
     }
+    const askedPart = { alreadyAsked: saver ? asked.slice(-25).map((x) => clip(x, 120)) : asked } // the full list still feeds the word check below
+    const payload = { ...coursePart, ...conceptPart, ...askedPart }
     // Ground the lesson in real pages: look up what encyclopedias say about this concept (no model call, cached) and let the author reframe it.
     // keep the closest page, and a second only if its name sits inside the concept's own words
     const subj = [clip(b.title, 200), clip(b.intent?.subject, 80), clip(b.intent?.field, 80)]
     const q = clip(b.concept?.term || b.concept?.title, 120) && buildSourceQuery(clip(b.concept?.term || b.concept?.title, 120), ...subj)
     const ctx = { concept: { title: clip(b.concept?.title, 120), term: clip(b.concept?.term, 120), oneLine: clip(b.concept?.oneLine, 300) }, course: { courseTitle: clip(b.title, 200), subject: clip(b.intent?.subject, 80), field: clip(b.intent?.field, 80), level: clip(b.intent?.level, 60) } }
+    const tc = asked.length && !cleanReteach(b.reteach) ? cleanTaught(b.taught) : null // More questions only; a missing brief (old client) means today's behaviour
+    const finderP = q && !tc ? findConcept(q, ctx, { saver, env: getEnv() }) : Promise.resolve([] as Source[])
     const foundP = q ? Promise.race([findRelevantSources(q, 'basic', ctx).then((s) => s.topics.slice(0, 2).map((t) => (saver ? { ...t, extract: t.extract.slice(0, 700) } : t))).catch(() => []), new Promise<never[]>((r) => setTimeout(() => r([]), 6000))]) : Promise.resolve([] as any[])
     const wenv = getEnv()
     const wq = !asked.length && searchCfg(wenv) && q ? [clip(b.concept?.term || b.concept?.title, 120), clip(b.intent?.subject, 80) || clip(b.title, 120), clip(b.intent?.level, 60)].filter(Boolean).join(' ') : '' // More/Review (asked non-empty): no web search
     const fetched = new Date().toISOString().slice(0, 10)
     const webP = wq ? searchSafe(wenv, wq).then((h) => keepWebHits(h, ctx.concept, ctx.course, (sys, user) => askJson(sys, user, 'fast', { kind: 'judge', ...small }), saver)).catch(() => [] as WebHit[]) : Promise.resolve([] as WebHit[])
-    const [found, web] = await Promise.all([foundP, webP])
-    const grounded = found.length ? '\n<<<SOURCES\n' + fence(found.map((t) => `${t.title}: ${t.extract}`).join('\n\n'), 'SOURCES') + '\nSOURCES>>>' : ''
+    const [found, web, finderSrc] = await Promise.all([foundP, webP, finderP])
+    // Real open sources (finder + Wikipedia + the learner's own file excerpts) get ids S1..; the writer cites them, the seal checks the cites.
+    const sources: Source[] = tc ? [] : mergeSources({ local: localSources(b.localExtracts), finder: finderSrc, wiki: wikiSources(found), saver })
+    const grounded = sources.length ? '\n<<<SOURCES\n' + fence(writerLines(sources), 'SOURCES') + '\nSOURCES>>>' : ''
+    const claims: Claim[] = []
+    sealCtx.sources = sources
+    sealCtx.claims = claims
     // Live web search (the learner's own search key only; Gemini grounding is not wired into lessons): relevance + quality filtered, links stay server-side.
     const webBlock = web.length ? '\n<<<WEB\n' + fence(web.map((h) => `${h.title}: ${saver ? h.snippet.slice(0, 350) : h.snippet}`).join('\n\n'), 'WEB') + '\nWEB>>>' : ''
     // The gentle first rung is what the learner is waiting for: use the fastest model. Deeper rungs are background work.
     // Saver mode: the strong model only for the first lesson of a deep rung (>= 5); the output ceiling still follows the size of the request.
-    const tier = conceptTier(saver, rungs, asked.length)
-    const cap = extendedLesson(b.depth, rungs, saver, asked.length) ? (saver ? EXTENDED_TOKENS_SAVER : EXTENDED_TOKENS) : TOKENS[rungs.includes(0) ? 'fast' : 'strong']
+    const tier = conceptTier(saver, rungs, asked.length, als.getStore()?.bestLessons ?? true)
+    const cap = extendedLesson(b.depth, rungs, saver, asked.length) && policyNow().extendedOutput ? (saver ? EXTENDED_TOKENS_SAVER : EXTENDED_TOKENS) : TOKENS[rungs.includes(0) ? 'fast' : 'strong']
     // "More questions": ask for a new angle, then drop (code, not hope) any question too close to one already asked; one retry if too few are left.
-    const ask = (extra: object) => askJson(CONCEPT_SYSTEM, JSON.stringify({ ...payload, ...(asked.length ? { variation: { instruction: 'List to yourself the kinds of task already used in alreadyAsked, then write items of kinds NOT yet used; you choose the kinds.', avoidOpenings: [...new Set(asked.map(openingOf))].slice(-12), ...extra } } : {}) }) + grounded + webBlock + weakBlock(b.weak, fence, profile, saver), tier, { cap, keepStrong: true })
+    const wk = weakBlock(b.weak, fence, profile, saver)
+    const nearCap = () => { try { const lim = als.getStore()?.limit ?? DEFAULT_LIMIT; const cc = als.getStore()?.costCap ?? 0; return (lim > 0 && tokensToday(whoNow()) >= lim * 0.9) || (cc > 0 && costToday(whoNow()) >= cc * 0.9) } catch { return false } }
+    const reteach = !!cleanReteach(b.reteach)
+    // Lean prompt: More questions with a TAUGHT brief get the questions-only prompt and no SOURCES (TAUGHT already carries the lesson); other calls get the fixed core plus only the tails they need.
+    const system = tc ? MORE_QUESTIONS_SYSTEM : conceptSystem({ extended: !!(payload as any).extended, variation: asked.length > 0 || !!wk, reteach, visual })
+    const srcBlock = tc ? '' : grounded
+    const ask = (extra: object, over: { rungsRequested?: number[]; retryNote?: string } = {}) => {
+      const { retryNote, ...conceptOver } = over
+      const user = conceptUser({
+        course: coursePart, learned: learnedBlock(learned, fence), concept: { ...conceptPart, ...conceptOver }, sources: srcBlock + webBlock + answersBlk,
+        asked: askedPart, variation: asked.length ? { instruction: 'List to yourself the kinds of task already used in alreadyAsked, then write items of kinds NOT yet used; you choose the kinds.', avoidOpenings: [...new Set(asked.map(openingOf))].slice(-12), ...extra } : undefined,
+        taught: tc?.block ?? '', weak: wk, retry: retryNote,
+      })
+      return askJson(system, user, tier, { cap, keepStrong: true, schema: tc ? 'more' : undefined })
+    }
     let raw = await ask({})
     if (Array.isArray(raw?.rungs)) {
       const prune = (r: any) => { for (const x of r.rungs ?? []) if (Array.isArray(x?.items)) { const d = dedupeItems(x.items, asked); x.items = d.kept.length || asked.length ? d.kept : x.items.slice(0, 1); x.__dropped = d.dropped } } // the first lesson never has an empty rung; More/Review may (the client sees added===0)
@@ -607,10 +925,76 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
       for (const x of raw.rungs) delete x.__dropped
     }
     const builds = keepBuildsOn(raw?.buildsOn, profile.known) // only titles that were really sent
-    const out = sealConcept(raw)
-    if (out && typeof out === 'object') out.buildsOn = builds
+    const seed = learnedSeed(learned) // learned results count as taught for the term check
+    const seal = (x: any) => sealConcept(x, tc?.text, seed, sealCtx)
+    let rawFinal = raw
+    let out = seal(raw)
+    // Defects the seal found: one targeted repair call (add or replace only, never shorter teaching) before any whole-rung regeneration.
+    if (out && typeof out === 'object' && needsRepair(out)) { // the seal's defects plus completeness gaps (derivation, assumptions, example, formula): one call
+      const rep = await repairLesson(raw, out, { ask: (sys, user, o2) => askJson(sys, user, 'strong', { kind: 'repair', cap: o2.cap, keepStrong: true, schema: 'repair' }), seal, fence, system: REPAIR_SYSTEM, saver, nearCap: nearCap }).catch(() => null)
+      if (rep?.ok) { rawFinal = rep.raw; out = rep.sealed }
+    }
+    if (out && typeof out === 'object') stripDefects(out)
+    const bad = undefinedByRung(rawFinal, tc?.text, seed, sealCtx)
+    if (out && typeof out === 'object') await retryThin(out, bad, (nums, note) => ask({}, { rungsRequested: nums, retryNote: note }), seal)
+    if (out && typeof out === 'object' && sources.length && Array.isArray(out.rungs)) finishSources(out, sources, claims) // cites for the final lesson (after repair and retry)
+    else if (out && typeof out === 'object' && !tc && Array.isArray(out.rungs)) { out.sources = []; out.cites = []; out.grounded = { parts: 0, cited: 0 } } // finder ran, nothing found: the client may still match later
+    if (out && typeof out === 'object') { out.buildsOn = builds; const links = keepLinks(raw?.links, learned); if (links.length) out.links = links; else delete out.links }
+    // A first lesson with no questions at all is not a lesson: a clear error, never a 200 (More/Review may add nothing; the client sees added===0).
+    if (out && typeof out === 'object' && !asked.length && Array.isArray(out.rungs) && !out.rungs.some((x: any) => Array.isArray(x?.items) && x.items.length)) throw new HttpError(502, 'BAD_SHAPE', 'The lesson came back without any questions. Try Rebuild this lesson, or pick a different model.')
+    if ((out === null || typeof out !== 'object' || Array.isArray(out)) && !asked.length) throw new HttpError(502, 'BAD_SHAPE', 'The lesson came back in the wrong shape. Try Rebuild this lesson, or pick a different model.')
+    if (out && typeof out === 'object' && !asked.length && !Array.isArray(out.rungs)) throw new HttpError(502, 'BAD_SHAPE', 'The lesson came back in the wrong shape. Try Rebuild this lesson, or pick a different model.')
     const meta = { promptVersion: PROMPT_VERSION, model: lastModel }
+    if (out && typeof out === 'object' && !asked.length) { // questions never block a lesson: it is returned anyway, with what was assumed
+      const qs = modelAsks(raw?.questions, answers, 0, 'lesson', false, clip(cm.id, 120) || undefined)
+      const as = (Array.isArray(raw?.assumptions) ? raw.assumptions : []).slice(0, 5).map((x: unknown) => clip(typeof x === 'string' ? x : '', 200).trim()).filter(Boolean)
+      delete out.questions
+      // No open source found, or only weak ones (and nothing of the learner's own): a code-made, non-blocking ask for their own material.
+      if ((!sources.length || weakSources(sources)) && !tc && !qs.some((x) => x.id === NO_SOURCE_ASK_ID)) qs.push(noSourceAsk(clip(cm.id, 120) || undefined, sources.length > 0))
+      if (qs.length) out.asks = qs.slice(0, 3)
+      if (as.length) out.assumptions = as; else delete out.assumptions
+    }
     return out && typeof out === 'object' ? { ...out, ...meta, ...(found.length ? { grounding: found.map((t) => ({ title: t.title, url: t.url })) } : {}), ...(web.length ? { web: web.map((h) => ({ title: h.title, url: h.url, fetched })) } : {}) } : out
+  },
+  // Course linking. Find: candidate pages only (the learner must tick them). Read: the learner's own description plus the ticked pages, read by the model when it has no topic list yet.
+  async syllabusfind(b) {
+    const env = getEnv()
+    const [inst, code, name, level] = [clip(b.institution, 120), clip(b.code, 60), clip(b.name, 120), clip(b.level, 60)].map((x) => x.trim())
+    if (!searchCfg(env) || !(name || code)) return { searched: false, candidates: [] }
+    const hits = await searchSafe(env, [inst, code, name, level, 'module handbook syllabus learning outcomes'].filter(Boolean).join(' '))
+    const seen = new Set<string>()
+    const candidates = hits.filter((h) => { try { const u = new URL(h.url); if (u.protocol !== 'https:' || seen.has(u.href)) return false; seen.add(u.href); return true } catch { return false } }).slice(0, 6)
+      .map((h) => ({ title: clip(h.title, 160), url: clip(h.url, 500), host: new URL(h.url).hostname, snippet: clip(h.snippet, 240) }))
+    return { searched: true, candidates }
+  },
+  async syllabusread(b) {
+    const own = cleanSyllabus(b.syllabus)
+    const urls: string[] = [...new Set<string>((Array.isArray(b.urls) ? b.urls : []).filter((u: unknown): u is string => typeof u === 'string' && /^https:\/\//i.test(u)).map((u: string) => u.slice(0, 500)))].slice(0, 3) // only pages the learner ticked
+    const pages: { url: string; host: string; text: string }[] = []
+    for (const u of urls) { try { const p = await readPage(u); if (p.text.trim()) pages.push({ url: p.url, host: p.host, text: p.text.slice(0, 6000) }) } catch { /* a page that cannot be read is skipped */ } }
+    const base: WireSyllabus = own ?? { institution: '', code: '', name: '', topics: [], subtopics: [], outcomes: [], examFormat: '', examDates: [], excerpt: '' }
+    let merged: WireSyllabus = { ...base, excerpt: [base.excerpt, ...pages.map((p) => `[${p.host}]\n${p.text}`)].filter(Boolean).join('\n\n').slice(0, 12000) }
+    let read = false
+    let level = ''
+    if (!merged.topics.length && !merged.outcomes.length && merged.excerpt.trim()) { // no list yet: read the text once, only what it says
+      try {
+        const r = await askJson(SYLLABUS_SYSTEM, '<<<SYLLABUS\n' + fence(merged.excerpt, 'SYLLABUS') + '\nSYLLABUS>>>', 'fast', { cap: 4000 })
+        const tops: { title?: unknown; parent?: unknown }[] = Array.isArray(r?.topics) ? r.topics.slice(0, 200) : []
+        const raw = {
+          ...merged,
+          institution: merged.institution || r?.institution, code: merged.code || r?.code, name: merged.name || r?.name,
+          topics: tops.filter((x) => typeof x?.parent !== 'number').map((x) => x?.title),
+          subtopics: tops.filter((x) => typeof x?.parent === 'number').map((x) => x?.title),
+          outcomes: Array.isArray(r?.outcomes) ? r.outcomes.map((o: any) => ({ id: typeof o?.id === 'string' ? o.id : '', text: o?.text })) : [],
+          examFormat: merged.examFormat || r?.assessment?.format, examDates: merged.examDates.length ? merged.examDates : [r?.assessment?.date],
+        }
+        const c = cleanSyllabus(raw)
+        if (c && (c.topics.length || c.outcomes.length)) { merged = { ...c, ...(merged.link ? { link: merged.link } : {}), excerpt: merged.excerpt }; read = true; level = typeof r?.level === 'string' ? r.level : '' }
+      } catch { /* the plan then uses the pasted text as notes */ }
+    }
+    const out = cleanSyllabus(merged)
+    if (!out) throw new HttpError(400, 'EMPTY_SYLLABUS', 'Add the course name, a topic list or the handbook text first.')
+    return { syllabus: out, pages: pages.map((p) => ({ url: p.url, host: p.host })), read, level: clip(level, 60) }
   },
   async grade(b) {
     try {
@@ -619,6 +1003,19 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
       if (e instanceof KeyGone) throw new HttpError(410, 'KEY_GONE', e.message)
       throw e
     }
+  },
+  // After the lesson shows: tie each teaching part to a real source (see matchroute.ts). Same access rules as the lesson itself.
+  async match(b) {
+    const saver = als.getStore()?.saver ?? true
+    const env = getEnv()
+    const cm = b.concept && typeof b.concept === 'object' ? b.concept : {}
+    const ctx = { concept: { title: clip(cm.title, 120), term: clip(cm.term, 120), oneLine: clip(cm.oneLine, 300) }, course: { courseTitle: clip(b.title, 200), subject: clip(b.intent?.subject, 80), field: clip(b.intent?.field, 80), level: clip(b.intent?.level, 60) } }
+    const useJudge = !saver && !!providerFor(env, 'judge')
+    return runMatch({
+      parts: b.parts, sources: b.sources, cites: b.cites, fence, system: MATCH_JUDGE_SYSTEM, maxRounds: saver ? 1 : 3,
+      findMore: (query) => finderOff() ? Promise.resolve([] as Source[]) : findForConcept(query, { concept: ctx.concept, course: ctx.course, saver }, finderDeps(env, 4000)),
+      ...(useJudge ? { ask: (sys: string, user: string) => askJson(sys, user, 'fast', { kind: 'judge', cap: 1200 }) } : {}),
+    })
   },
   async sources(b) {
     const q = clip(b.query, 160).trim()
@@ -671,7 +1068,7 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
       existing: Array.isArray(b.existing) ? b.existing.slice(0, 120).map((x: any) => ({ id: clip(x?.id, 80), title: clip(x?.title, 120) })) : [],
     }
     const safe = fence(outline, 'OUTLINE')
-    return askJson(COMPARE_SYSTEM, JSON.stringify(payload) + '\n<<<OUTLINE\n' + safe + '\nOUTLINE>>>', 'strong')
+    return askJson(COMPARE_SYSTEM, JSON.stringify(payload) + '\n<<<OUTLINE\n' + safe + '\nOUTLINE>>>', 'strong', { schema: 'compare' })
   },
   async transfer(b) {
     const concepts = Array.isArray(b.concepts) ? b.concepts.slice(0, 4).map((x: any) => ({ title: clip(x?.title, 120), oneLine: clip(x?.oneLine, 200) })).filter((x: any) => x.title) : []
@@ -690,14 +1087,6 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     if (fields.length < 2) throw new HttpError(400, 'EMPTY', 'Learn something in at least two fields first.')
     return askJson(COMBINE_SYSTEM, JSON.stringify({ level: clip(b.level, 60), region: clip(b.region, 60), ...(clip(b.place, 80) ? { place: clip(b.place, 80) } : {}), fields }), 'strong')
   },
-  async trace(b) {
-    const thing = clip(b.thing, 80).trim()
-    if (!thing) throw new HttpError(400, 'EMPTY', 'Name an everyday thing to trace.')
-    const r = await askJson(TRACE_SYSTEM, JSON.stringify({ thing, level: clip(b.level, 60), region: clip(b.region, 60), ...(clip(b.place, 80) ? { place: clip(b.place, 80) } : {}) }), 'strong')
-    if (r && Array.isArray(r.checks)) r.checks = r.checks.slice(0, 3).map(sealItem).filter(Boolean) // answers stay on the server
-    saveKeys() // keys must survive a restart, or the checks would show as expired
-    return r
-  },
   async story(b) {
     const term = clip(b.term, 120).trim()
     if (!term) throw new HttpError(400, 'EMPTY_QUERY', 'Nothing to look up.')
@@ -705,7 +1094,7 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     const key = `${depth}|${term.toLowerCase()}|${clip(b.level, 60)}`
     const hit = storyCache.get(key)
     if (hit && Date.now() - hit.at < 3_600_000) return hit.v
-    const s = await findStory(term, depth, (history) => askJson(STORY_SYSTEM, JSON.stringify({ concept: term, level: clip(b.level, 60), maxMilestones: depth === 'basic' ? 3 : depth === 'medium' ? 5 : 7, text: history }), 'fast'))
+    const s = await findStory(term, depth, (history) => askJson(STORY_SYSTEM, JSON.stringify({ concept: term, level: clip(b.level, 60), maxMilestones: depth === 'basic' ? 3 : depth === 'medium' ? 5 : 7 }) + '\n<<<TEXT\n' + fence(String(history ?? ''), 'TEXT') + '\nTEXT>>>', 'fast'))
     if (s.problems.length === 0) {
       if (storyCache.size >= 200) storyCache.delete(storyCache.keys().next().value!)
       storyCache.set(key, { at: Date.now(), v: s })
@@ -734,9 +1123,8 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     const payload = {
       question: clip(b.question, 800),
       referenceAnswer: clip(b.referenceAnswer, 800),
-      learnerAnswer: clip(b.learnerAnswer, 800),
     }
-    return askJson(CHECK_SYSTEM, JSON.stringify(payload), 'fast', small)
+    return askJson(CHECK_SYSTEM, JSON.stringify(payload) + '\n<<<ANSWER\n' + fence(clip(b.learnerAnswer, 800), 'ANSWER') + '\nANSWER>>>', 'fast', { kind: 'check', ...small, schema: 'check' })
   },
   async diagnose(b) {
     return diagnoseWith(b, (sys, user) => askJson(sys, user, 'strong', { keepStrong: true }), fence, withPlace, als.getStore()?.saver ?? true)
@@ -750,19 +1138,22 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     return explainBackWith(b, (sys, user) => askJson(sys, user, 'fast', { kind: 'explainback', cap: EXPLAINBACK_CAP }), fence, withPlace)
   },
   async reexplain(b) {
-    const payload = {
-      intent: withPlace(b.intent),
-      concept: clip(b.concept, 200),
-      explanationThatFailed: clip(b.failed, 1200),
-      styleThatFailed: clip(b.failedStyle, 40),
+    const payload = { intent: withPlace(b.intent), concept: clip(b.concept, 200), styleThatFailed: clip(b.failedStyle, 40) }
+    // What the learner wrote and what failed them is untrusted text: one fenced LEARNER block.
+    const said = {
       learnerSaid: clip(b.learnerSaid, 400),
+      explanationThatFailed: clip(b.failed, 1200),
       alreadyShown: Array.isArray(b.alreadyShown) ? b.alreadyShown.slice(-6).map((x: unknown) => clip(x, 200)) : [],
       ...(Array.isArray(b.wrongAttempts) && b.wrongAttempts.length ? { wrongAttempts: b.wrongAttempts.slice(-6).map((w: any) => ({ prompt: clip(w?.prompt, 240), learnerAnswer: clip(w?.learnerAnswer, 200) })) } : {}),
       ...(clip(b.lastDiagnosis, 300) ? { lastDiagnosis: clip(b.lastDiagnosis, 300) } : {}),
     }
     const pf = profileOf(b, als.getStore()?.saver ?? true)
-    const learner = Object.keys(pf).length ? `\n<<<LEARNER\n${fence(JSON.stringify(pf), 'LEARNER')}\nLEARNER>>>` : ''
-    return reexplainChecked(b, (note) => askJson(REEXPLAIN_SYSTEM, JSON.stringify(payload) + learner + (note ? '\n' + note : '')))
+    const learner = `\n<<<LEARNER\n${fence(JSON.stringify({ ...said, ...(Object.keys(pf).length ? { profile: pf } : {}) }), 'LEARNER')}\nLEARNER>>>`
+    const used = usedOf(b.usedMethods)
+    const full = { ...payload, usedMethods: used, beliefs: (Array.isArray(b.beliefs) ? b.beliefs : []).slice(0, 3).map((x: unknown) => clip(x, 140)).filter(Boolean) }
+    const { r, repeated } = await methodChecked(used, (mnote) => reexplainChecked(b, (note) => askJson(REEXPLAIN_SYSTEM, JSON.stringify(full) + learner + (note ? '\n' + note : '') + (mnote ? '\n' + mnote : ''), lessonCall(als.getStore()?.bestLessons ?? true).tier, { keepStrong: lessonCall(als.getStore()?.bestLessons ?? true).keepStrong })), (x) => validMethod(x?.method))
+    const method = validMethod(r?.method)
+    return { ...r, method, ...(repeated ? { methodRepeated: true } : {}) }
   },
 }
 
@@ -772,7 +1163,7 @@ async function testKey(env: Record<string, string>, which: unknown) {
   try {
     if (which !== 'search') dailyCap(env)
     const sys = 'Reply with the single word ok.'
-    if (which === 'gemini') { if (!geminiKeys(env).length) throw 0; await geminiOnce(geminiKeys(env)[0], 'gemini-flash-lite-latest', sys, 'ping', 'fast') }
+    if (which === 'gemini') { if (!geminiKeys(env).length) throw 0; await geminiOnce(geminiKeys(env)[0], await geminiFast(env), sys, 'ping', 'fast') }
     else if (which === 'openrouter') { if (!env.OPENROUTER_API_KEY) throw 0; await openrouterCall(env, sys, 'ping', 'fast') }
     else if (which === 'nvidia') { if (!env.NVIDIA_API_KEY) throw 0; await nvidiaCall(env, sys, 'ping', 'fast') }
     else if (which === 'custom') { if (!customOn(env)) throw 0; await customCall(env, sys, 'ping', 'fast') }
@@ -801,7 +1192,7 @@ export function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx
   const t0 = Date.now()
   const name = (req.url ?? '').split('?')[0].replace(/^\//, '')
   const send = (status: number, body: unknown) => {
-    record(Object.hasOwn(handlers, name) || ['status', 'keys', 'config', 'keytest'].includes(name) ? name : 'other', Date.now() - t0, status)
+    record(Object.hasOwn(handlers, name) || ['status', 'keys', 'config', 'keytest', 'tier'].includes(name) ? name : 'other', Date.now() - t0, status)
     res.statusCode = status
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(body))
@@ -812,6 +1203,7 @@ export function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx
   const gcfg = guest ? guestCfg() : null
   const st: Req = ctx.hosted ? hostedEnv(req.headers) : gh ? (Object.keys(gh.env).length === 0 && gcfg!.keys ? { hosted: false, guest: true, env: {}, secrets: [], ...prefsOf(req.headers), limit: gcfg!.cap } : gh) : { hosted: false, env: {}, secrets: [], ...prefsOf(req.headers) }
   st.kind = name
+  if (!ctx.hosted && !guest) { const r = routeEnv(req.headers); if (r.LEARNOS_WRITER_PROVIDER || r.LEARNOS_WORKER_PROVIDER) st.route = { writer: r.LEARNOS_WRITER_PROVIDER, worker: r.LEARNOS_WORKER_PROVIDER } } // the owner's own setting; a guest never picks which of the owner's keys is used
   return als.run(st, async () => {
     try {
       // Only the allowed page may call the API: blocks other websites (CSRF) and DNS rebinding.
@@ -821,9 +1213,9 @@ export function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx
       if (req.method === 'POST' && !origin) return send(403, { error: 'origin required', code: 'FORBIDDEN' }) // browsers always send it on POST; a bare script on this machine must not be able to rewrite keys
       if (origin && !ctx.allowed.includes(String(origin).replace(/^https?:\/\//, ''))) return send(403, { error: 'forbidden origin', code: 'FORBIDDEN' })
       if (req.method === 'POST' && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return send(415, { error: 'JSON only', code: 'BAD_TYPE' })
-      if (guest && ['keys', 'config', 'keytest', 'calls', 'data', 'share', 'guestcfg'].includes(name)) return send(403, { error: 'owner only', code: 'FORBIDDEN' }) // a guest never reaches the owner's keys, settings, call list or saved progress
+      if (guest && ['keys', 'config', 'keytest', 'tier', 'calls', 'data', 'datapatch', 'dataerase', 'share', 'guestcfg'].includes(name)) return send(403, { error: 'owner only', code: 'FORBIDDEN' }) // a guest never reaches the owner's keys, settings, call list or saved progress
       if (ctx.hosted) {
-        if (name === 'keys' || name === 'config' || name === 'data' || name === 'calls' || name === 'share' || name === 'shared' || name === 'guestcfg') return send(404, { error: 'unknown endpoint' }) // keys live in the learner's browser, never on this server
+        if (name === 'keys' || name === 'config' || name === 'tier' || name === 'data' || name === 'datapatch' || name === 'dataerase' || name === 'calls' || name === 'share' || name === 'shared' || name === 'guestcfg') return send(404, { error: 'unknown endpoint' }) // keys live in the learner's browser, never on this server
         const ip = (req as { ip?: string }).ip ?? req.socket.remoteAddress ?? ''
         if (ipLimited(ip)) return send(429, { error: 'Too many requests. Wait a minute and try again.', code: 'RATE_LIMIT' })
       }
@@ -834,13 +1226,14 @@ export function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx
           fallback: p === 'gemini' && backupOrder(env, 'gemini').length > 0,
           configured: !!p,
           provider: p || null,
-          model: p === 'gemini' ? env.GEMINI_MODEL || 'gemini-flash-latest' : p === 'openrouter' ? env.OPENROUTER_MODEL || null : p === 'nvidia' ? env.NVIDIA_MODEL || NVIDIA_DEFAULT : p === 'custom' ? env.CUSTOM_MODEL : null,
-          models: p === 'gemini' ? geminiChain(env, 'fast', modelCache?.names ?? []) : p === 'openrouter' ? env.OPENROUTER_MODEL.split(',') : p === 'nvidia' ? [env.NVIDIA_MODEL || NVIDIA_DEFAULT] : p === 'custom' ? [env.CUSTOM_MODEL] : [],
-          ...(ctx.hosted || guest ? { model: null, models: [], lastModel: '' } : { lastModel }), // hosted: no model names (lastModel is shared across users)
+          model: p === 'gemini' ? env.GEMINI_MODEL || 'auto' : p === 'openrouter' ? env.OPENROUTER_MODEL || null : p === 'nvidia' ? env.NVIDIA_MODEL || 'auto' : p === 'custom' ? env.CUSTOM_MODEL : null,
+          models: p === 'gemini' ? geminiChain(env, 'fast', mcache.getStale('gemini', env.GEMINI_API_KEY ?? '').map((m) => m.id)) : p === 'openrouter' ? env.OPENROUTER_MODEL.split(',') : p === 'nvidia' ? (env.NVIDIA_MODEL ? [env.NVIDIA_MODEL] : lastPick.worker) : p === 'custom' ? [env.CUSTOM_MODEL] : [],
+          ...(ctx.hosted || guest ? { model: null, models: [], lastModel: '' } : { lastModel, picked: lastPick }), // hosted: no model names (lastModel is shared across users)
           promptVersion: PROMPT_VERSION,
+          route: { writer: providerFor(env, 'concept') || null, worker: providerFor(env, 'check') || null }, // provider names only
           ...(ctx.hosted || guest ? {} : { usage }),
           ...(ctx.role ? { role: ctx.role } : {}), // hosted: the aggregate belongs to every user
-          tokens: tokenView(whoNow(), st.limit, st.saver), // this learner's own totals (hosted: a salted hash of their keys, cleared daily)
+          tokens: tokenView(whoNow(), st.limit, st.saver, st.costCap), // this learner's own totals (hosted: a salted hash of their keys, cleared daily)
         })
       }
       if (name === 'shared' && req.method === 'GET') { const id = new URL(req.url ?? '', 'http://x').searchParams.get('id'); if (!id) return send(200, listShared()); const p = getShared(id); return p ? send(200, p) : send(404, { error: 'not shared', code: 'NOT_FOUND' }) } // read-only copies the owner chose to show
@@ -852,8 +1245,11 @@ export function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx
       const body = await readBody(req, bodyCap(name))
       if (name === 'guestcfg') return send(200, setGuestCfg(body))
       if (name === 'share') { try { if (!ctx.lan) throw new HttpError(409, 'NOT_SHARING', 'Sharing on the network is off. Start with npm run tablet.'); if (body.remove) removeShared(String(body.id ?? '')); else putShared(String(body.id ?? ''), String(body.by ?? ''), body.pack); return send(200, { ok: true }) } catch (e: any) { throw e?.status && !(e instanceof HttpError) ? new HttpError(e.status, e.code, e.message) : e } }
-      if (name === 'data') { try { return send(200, saveSnapshot(body)) } catch (e: any) { throw e?.status ? new HttpError(e.status, e.code, e.message) : e } }
+      if (name === 'dataerase') { if (body?.confirm !== 'erase') return send(400, { error: 'confirm required', code: 'BAD_REQUEST' }); return send(200, eraseSnapshot()) } // local owner only (guest 403, hosted 404 above)
+      if (name === 'datapatch') { try { return send(200, patchSnapshot(body)) } catch (e: any) { throw e?.status ? new HttpError(e.status, e.code, e.message) : e } }
+      if (name === 'data') { try { return send(200, saveSnapshot(body, { base: typeof req.headers['x-learnos-base'] === 'string' ? req.headers['x-learnos-base'] : undefined })) } catch (e: any) { throw e?.status ? new HttpError(e.status, e.code, e.message) : e } }
       if (name === 'keytest') return send(200, await testKey(getEnv(), body.provider))
+      if (name === 'tier') return send(200, await tierHandler(getEnv(), body)) // owner only (listed with keys below); never carries a key
       if (name === 'keys') {
         const env = getEnv()
         const read = () => (fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8') : '')
@@ -891,7 +1287,7 @@ export function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx
           } else {
             const have = geminiKeys(env)
             if (have.includes(key)) throw new HttpError(409, 'DUPLICATE', 'That key is already added.')
-            fs.writeFileSync(envFile, have.length === 0 ? setVar(read(), 'GEMINI_API_KEY', key) : setVar(read(), 'GEMINI_API_KEYS', [...have.slice(1), key].join(',')))
+            fs.writeFileSync(envFile, setVar(have.length === 0 ? setVar(read(), 'GEMINI_API_KEY', key) : setVar(read(), 'GEMINI_API_KEYS', [...have.slice(1), key].join(',')), 'GEMINI_STRONG_MODEL', strong() ?? env.GEMINI_STRONG_MODEL ?? null))
           }
         } else if (body.action === 'remove') {
           if (body.provider === 'openrouter') fs.writeFileSync(envFile, setVar(setVar(setVar(read(), 'OPENROUTER_API_KEY', null), 'OPENROUTER_MODEL', null), 'OPENROUTER_STRONG_MODEL', null))
@@ -903,11 +1299,11 @@ export function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx
             const i = Number(body.index)
             if (!Number.isInteger(i) || i < 0 || i >= keys.length) throw new HttpError(400, 'BAD_INDEX', 'No such key.')
             keys.splice(i, 1)
-            fs.writeFileSync(envFile, setVar(setVar(read(), 'GEMINI_API_KEY', keys[0] ?? null), 'GEMINI_API_KEYS', keys.slice(1).join(',') || null))
+            fs.writeFileSync(envFile, setVar(setVar(setVar(read(), 'GEMINI_API_KEY', keys[0] ?? null), 'GEMINI_API_KEYS', keys.slice(1).join(',') || null), 'GEMINI_STRONG_MODEL', keys.length ? env.GEMINI_STRONG_MODEL ?? null : null))
           }
         }
         const now = getEnv()
-        return send(200, { gemini: geminiKeys(now).map(mask), openrouter: now.OPENROUTER_API_KEY ? { key: mask(now.OPENROUTER_API_KEY), model: now.OPENROUTER_MODEL ?? '', strong: now.OPENROUTER_STRONG_MODEL ?? '' } : null, nvidia: now.NVIDIA_API_KEY ? { key: mask(now.NVIDIA_API_KEY), model: now.NVIDIA_MODEL || NVIDIA_DEFAULT, strong: now.NVIDIA_STRONG_MODEL ?? '' } : null, custom: customOn(now) ? { key: mask(now.CUSTOM_API_KEY), host: baseHost(now.CUSTOM_BASE_URL), model: now.CUSTOM_MODEL, strong: now.CUSTOM_STRONG_MODEL ?? '' } : null, search: searchCfg(now) ? { provider: now.SEARCH_PROVIDER, key: mask(now.SEARCH_API_KEY) } : null })
+        return send(200, { gemini: geminiKeys(now).map(mask), geminiStrong: now.GEMINI_STRONG_MODEL ?? '', openrouter: now.OPENROUTER_API_KEY ? { key: mask(now.OPENROUTER_API_KEY), model: now.OPENROUTER_MODEL ?? '', strong: now.OPENROUTER_STRONG_MODEL ?? '' } : null, nvidia: now.NVIDIA_API_KEY ? { key: mask(now.NVIDIA_API_KEY), model: now.NVIDIA_MODEL || 'auto', strong: now.NVIDIA_STRONG_MODEL ?? '' } : null, custom: customOn(now) ? { key: mask(now.CUSTOM_API_KEY), host: baseHost(now.CUSTOM_BASE_URL), model: now.CUSTOM_MODEL, strong: now.CUSTOM_STRONG_MODEL ?? '' } : null, search: searchCfg(now) ? { provider: now.SEARCH_PROVIDER, key: mask(now.SEARCH_API_KEY) } : null })
       }
       if (name === 'config') {
         const cur0 = getEnv()

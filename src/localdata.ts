@@ -1,5 +1,7 @@
 import Dexie from 'dexie'
-import { db, exportAll, importAll, TABLES } from './db.ts'
+import { db, exportAll, importAll, TABLES, validateBackup } from './db.ts'
+import { setOffsetFromServer } from './clock.ts'
+import { mergeBackups } from './merge.ts'
 import { HOSTED } from './keys.ts'
 import { adoptHead, canProtect, isEnvelope, isUnlocked, NeedSecret, openValue, protectionOn, sealObject } from './protect.ts'
 
@@ -28,6 +30,23 @@ let plainOnce = false // set only by "turn off protection": the one save allowed
 export const allowPlainOnce = () => { plainOnce = true }
 const SEEN = 'learnos.diskSavedAt'
 const seen = () => localStorage.getItem(SEEN) ?? ''
+// "This device changed something since it last agreed with the copy on the computer." Kept per device (never in the snapshot).
+const DIRTY = 'learnos.dirty'
+let mutations = 0
+const markDirty = () => { mutations++; try { localStorage.setItem(DIRTY, '1') } catch { /* no localStorage */ } }
+const isDirty = () => { try { return localStorage.getItem(DIRTY) === '1' } catch { return false } }
+const clearDirty = () => { try { localStorage.removeItem(DIRTY) } catch { /* no localStorage */ } }
+// A short non-blocking message about a sync that happened (shown on every screen, survives the reload that follows an import).
+const noticeL = new Set<(m: string) => void>()
+let notice = ''
+try { notice = sessionStorage.getItem('learnos.syncmsg') ?? ''; sessionStorage.removeItem?.('learnos.syncmsg') } catch { /* no sessionStorage */ }
+export const onSyncNotice = (f: (m: string) => void) => { noticeL.add(f); if (notice) f(notice); return () => { noticeL.delete(f) } }
+export const clearSyncNotice = () => { notice = ''; noticeL.forEach((f) => f('')) }
+const say = (m: string) => { notice = m; try { sessionStorage.setItem('learnos.syncmsg', m) } catch { /* ignore */ } noticeL.forEach((f) => f(m)) }
+const reload = () => location.reload()
+// The few rows a closing page can still send with keepalive: where the learner is and the progress rows changed since the last full save.
+const pend = { progress: new Map<string, unknown>(), resume: undefined as unknown }
+export const notePatch = (p: { progress?: { conceptId: string }; resume?: unknown }) => { if (p.progress) pend.progress.set(p.progress.conceptId, p.progress); if (p.resume) pend.resume = p.resume }
 const listeners = new Set<(newer: string) => void>()
 let newer = '' // savedAt of a disk copy from another device that this browser has not taken or declined
 export const onNewerOnDisk = (f: (newer: string) => void) => { listeners.add(f); if (newer) f(newer); return () => { listeners.delete(f) } }
@@ -45,28 +64,52 @@ async function plainSnap(snap: unknown): Promise<unknown | null> {
   }
 }
 
-async function checkNewer(): Promise<boolean> {
-  try {
-    const m = await fetch(URL_ + '?meta=1').then((r) => (r.ok ? r.json() : null))
-    if (m?.exists && m.savedBy && m.savedBy !== dev() && m.savedAt > seen()) { setNewer(m.savedAt); return true }
-  } catch { /* offline: nothing to compare */ }
-  return !!newer
+const markSeen = (savedAt: string) => { setOffsetFromServer(savedAt); localStorage.setItem(SEEN, savedAt) } // every server reply that carries savedAt also corrects our stamping clock
+type DiskMeta = { exists?: boolean; savedAt?: string; savedBy?: string }
+const fetchMeta = async (): Promise<DiskMeta | null> => { try { return await fetch(URL_ + '?meta=1').then((r) => (r.ok ? r.json() : null)) } catch { return null } }
+// The disk copy when another device saved it after what this browser last saw; null otherwise (including offline).
+async function diskNewer(): Promise<DiskMeta | null> {
+  const m = await fetchMeta()
+  return m?.exists && m.savedBy !== dev() && (m.savedAt ?? '') > seen() ? m : null
 }
+// Bring the copy on this computer and this browser together. Nothing changed here: take the disk copy. Both changed: merge row by row.
+// The browser must reload afterwards (the caller does that), and a message says what happened.
+async function reconcile(): Promise<'none' | 'blocked' | 'taken' | 'merged'> {
+  const m = await diskNewer()
+  if (!m) return 'none'
+  const j = await fetch(URL_).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  if (!j?.exists) return 'none'
+  const snap = await plainSnap(j.snapshot)
+  if (!snap) { setNewer(j.savedAt ?? m.savedAt ?? ''); return 'blocked' } // protected and cannot be opened here: the visible Load / Keep question
+  const dirty = isDirty()
+  const theirs = validateBackup(snap)
+  await importAll(dirty ? mergeBackups(await exportAll(), theirs) : theirs, { keepStamps: true })
+  if (isEnvelope(j.snapshot)) adoptHead(j.snapshot)
+  markSeen(j.savedAt ?? m.savedAt ?? '')
+  setNewer('')
+  imported = true
+  say(dirty ? 'Combined this device\'s progress with the copy saved on this computer.' : 'Synced with the copy saved on this computer.')
+  return dirty ? 'merged' : 'taken'
+}
+const settle = () => new Promise((r) => setTimeout(r, 150)) // let the import's own change events pass before the dirty flag is cleared
+async function finishTaken() { await settle(); clearDirty(); reload() }
+
 // Load the disk copy into this browser (replacing what is here), or keep this device's copy (the next save replaces the disk one).
 export async function takeDiskCopy(): Promise<void> {
   const j = await fetch(URL_).then((r) => (r.ok ? r.json() : null))
   if (!j?.exists) return
   const snap = await plainSnap(j.snapshot)
   if (!snap) return
-  await importAll(snap)
+  await importAll(snap, { keepStamps: true })
   if (isEnvelope(j.snapshot)) adoptHead(j.snapshot)
-  localStorage.setItem(SEEN, j.savedAt)
-  location.reload()
+  markSeen(j.savedAt)
+  say('Loaded the copy saved on this computer.')
+  await finishTaken()
 }
-export function keepThisDevice(): void { localStorage.setItem(SEEN, newer || new Date().toISOString()); setNewer('') }
+export function keepThisDevice(): void { markSeen(newer || new Date().toISOString()); setNewer(''); markDirty(); say('Kept this device\'s progress; it will replace the copy on this computer.') }
 
 const isEmpty = async () => {
-  for (const t of TABLES) if ((await db.table(t).count()) > 0) return false
+  for (const t of TABLES) if (t !== 'tombstones' && (await db.table(t).count()) > 0) return false
   return true
 }
 
@@ -80,45 +123,110 @@ export async function restoreFromDisk(): Promise<boolean> {
     sessionStorage.setItem('learnos.restored', '1') // never loop, even if the snapshot holds no rows
     const snap = await plainSnap(j.snapshot)
     if (!snap) return false
-    await importAll(snap)
+    await importAll(snap, { keepStamps: true })
     if (isEnvelope(j.snapshot)) adoptHead(j.snapshot)
-    localStorage.setItem(SEEN, j.savedAt ?? '')
-    location.reload()
+    markSeen(j.savedAt ?? '')
+    reload()
     return true
   } catch { return false } // no server file, or the data is unreadable: start normally
 }
 
-let busy = false
-export async function saveToDisk(): Promise<void> {
-  if (HOSTED || busy) return
+// Before the app opens anything (so before it resumes): if the copy on this computer is newer, take or merge it, then reload. True when reloading.
+export async function syncOnStart(): Promise<boolean> {
+  if (HOSTED) return false
+  try {
+    const m = await fetchMeta()
+    if (m && !m.exists && !(await isEmpty())) markDirty() // nothing saved on the computer yet: the first save is due
+    return await syncNow()
+  } catch { return false }
+}
+export async function syncNow(): Promise<boolean> {
+  if (HOSTED || busy) return false
   busy = true
   try {
-    if (await isEmpty()) return // never replace a saved snapshot with an empty one
-    if (protectionOn() && !isUnlocked()) return // protection is on but locked after a reload: keep the protected copy, never write plain over it
-    if (await checkNewer()) return // never silently overwrite another device's newer progress
+    const r = await reconcile()
+    if (r === 'taken') { imported = false; await finishTaken(); return true }
+    if (r === 'merged') { imported = false; const ok = await push(); if (ok) clearDirty(); await settle(); reload(); return true }
+    return false
+  } catch (e: any) { setSaveErr(`Could not sync with the copy on this computer (${e?.message ?? 'unknown error'}). Your progress is still in this browser.`); return false } finally { busy = false }
+}
+
+let busy = false
+let imported = false // a disk copy was taken or merged into this browser: it reloads once the save is done
+let again = false // a change arrived while a save was running: save once more afterwards
+// One POST of this browser's data. A conflict (another device saved first) is merged and sent once more. True when the disk copy now has this device's data.
+async function push(): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
     const plain = plainOnce
     plainOnce = false
     const body = await sealObject({ ...(await exportAll()), device: dev(), ...(plain && !protectionOn() ? { allowPlain: true } : {}) })
-    const r = await fetch(URL_, { method: 'POST', headers: hdr, body })
-    if (r.ok) { const j = await r.json(); if (j?.savedAt) localStorage.setItem(SEEN, j.savedAt); setSaveErr('') }
-    else setSaveErr((await r.json().catch(() => null))?.error ?? 'Saving a copy on this computer failed. Your progress is still in this browser.')
-  } catch (e: any) { setSaveErr(`Saving a copy on this computer failed (${e?.message ?? 'unknown error'}). Your progress is still in this browser.`) } finally { busy = false }
+    const r = await fetch(URL_, { method: 'POST', headers: { ...hdr, 'x-learnos-base': seen() }, body })
+    if (r.ok) { const j = await r.json(); if (j?.savedAt) markSeen(j.savedAt); setSaveErr(''); return true }
+    const j = await r.json().catch(() => null)
+    if (r.status === 409 && j?.code === 'CONFLICT' && attempt === 0) { // another device saved after what we last saw: pull, merge, send again
+      if (plain) plainOnce = true
+      const m = await reconcile()
+      if (m === 'blocked') return false
+      if (m === 'none') return false
+      continue
+    }
+    setSaveErr(j?.error ?? 'Saving a copy on this computer failed. Your progress is still in this browser.')
+    return false
+  }
+  return false
+}
+let halted = false
+let stopper: (() => void) | undefined
+// Erase-everything: no save may run from now on (the page reloads straight after).
+export function haltSaving(): void { halted = true; stopper?.() }
+export async function saveToDisk(): Promise<void> {
+  if (HOSTED || halted) return
+  if (busy) { again = true; return }
+  busy = true
+  const started = mutations
+  try {
+    if (await isEmpty()) return // never replace a saved snapshot with an empty one
+    if (protectionOn() && !isUnlocked()) { setSaveErr('Protection is on but locked, so your progress is not being copied to this computer. Unlock protection to save it.'); return }
+    const r = await reconcile() // another device may have saved first: take or merge its copy before writing ours
+    if (r === 'blocked') return
+    if (r === 'taken') { imported = false; await finishTaken(); return }
+    if (await push()) {
+      if (imported || mutations === started) { clearDirty(); pend.progress.clear(); pend.resume = undefined } // changed meanwhile: stays dirty, saved again
+    }
+    if (imported) { imported = false; await settle(); reload() }
+  } catch (e: any) { setSaveErr(`Saving a copy on this computer failed (${e?.message ?? 'unknown error'}). Your progress is still in this browser.`) } finally {
+    busy = false
+    if (again) { again = false; void saveToDisk() }
+  }
 }
 
-// Save a few seconds after each change, and whenever the page is hidden or closed.
+// What a closing page can still do: send the changed progress rows and the current position (small, keepalive) to be merged into the copy on this computer.
+const PATCH_LIMIT = 58_000
+export function sendPatch(): void {
+  if (HOSTED || protectionOn() || (!pend.progress.size && !pend.resume)) return
+  try {
+    let rows = [...pend.progress.values()]
+    let text = JSON.stringify({ device: dev(), base: seen(), resume: pend.resume, progress: rows })
+    if (text.length > PATCH_LIMIT) { rows = rows.slice(-1); text = JSON.stringify({ device: dev(), base: seen(), resume: pend.resume, progress: rows }) }
+    if (text.length > PATCH_LIMIT) return
+    void fetch('/api/datapatch', { method: 'POST', headers: hdr, body: text, keepalive: true }).then(async (r) => { const j = r.ok ? await r.json().catch(() => null) : null; if (j?.synced && j.savedAt) markSeen(j.savedAt) }).catch(() => {})
+  } catch { /* the full save is the fallback */ }
+}
+
+// Save about a second after each change, and whenever the page is hidden or closed. Coming back to the page checks for newer progress from the other device.
 export function startAutosave(): () => void {
   if (HOSTED) return () => {}
   let t: number | undefined
-  const later = () => { window.clearTimeout(t); t = window.setTimeout(() => void saveToDisk(), 4000) }
-  const now = () => { window.clearTimeout(t); void saveToDisk() }
+  const later = () => { markDirty(); window.clearTimeout(t); t = window.setTimeout(() => void saveToDisk(), 1000) }
+  const now = () => { window.clearTimeout(t); if (isDirty()) { sendPatch(); void saveToDisk() } }
   const hide = () => { if (document.visibilityState === 'hidden') now() }
   Dexie.on('storagemutated', later)
-  const show = () => { if (document.visibilityState === 'visible') void checkNewer() }
+  const show = () => { if (document.visibilityState === 'visible') void syncNow() }
   document.addEventListener('visibilitychange', hide)
   document.addEventListener('visibilitychange', show)
-  void checkNewer()
   window.addEventListener('pagehide', now)
-  later()
+  if (isDirty()) later() // changes from an earlier visit that never reached the computer
+  stopper = () => { window.clearTimeout(t); Dexie.on('storagemutated').unsubscribe(later) }
   return () => {
     window.clearTimeout(t)
     Dexie.on('storagemutated').unsubscribe(later)

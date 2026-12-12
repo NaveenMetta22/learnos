@@ -13,7 +13,7 @@ describe('worked-example arithmetic check', () => {
     expect(evalCalc('1.05 * 2')).toBeCloseTo(2.1)
   })
   it('rejects letters and calls', () => {
-    for (const bad of ['alert(1)', 'process.exit()', '2 * x', 'e', '1e', 'constructor', '(1)(2)', '1 + ']) expect(evalCalc(bad)).toBeNull()
+    for (const bad of ['alert(1)', 'process.exit()', '2 * x', 'E', '1e', 'constructor', '(1)(2)', '1 + ']) expect(evalCalc(bad)).toBeNull()
   })
   it('rejects division by zero and huge strings', () => {
     expect(evalCalc('1/0')).toBeNull()
@@ -39,7 +39,6 @@ describe('drill templates', () => {
     expect(evalWith('a*b', { a: -2.5, b: 2 })).toBe(-5)
   })
   it('rejects anything but declared single letters', () => {
-    expect(evalWith('a*e', { a: 1 })).toBeNull()
     expect(evalWith('ab', { a: 1, b: 2 })).toBeNull()
     expect(evalWith('2a', { a: 5 })).toBeNull()
     expect(evalWith('a(2)', { a: 5 })).toBeNull()
@@ -72,5 +71,49 @@ describe('typed formula answers', () => {
   it('gives the same answer every time', () => {
     const r = Array.from({ length: 20 }, () => sameExpr('p*n+1', 'p*n+1.005', v))
     expect(new Set(r).size).toBe(1)
+  })
+})
+
+describe('whitelisted functions and constants', () => {
+  it('evaluates them', () => {
+    expect(evalCalc('exp(0)')).toBe(1)
+    expect(evalCalc('sin(pi/2)')).toBe(1)
+    expect(evalCalc('sqrt(16)')).toBe(4)
+    expect(evalCalc('ln(e)')).toBe(1)
+    expect(evalCalc('log(1000)')).toBeCloseTo(3)
+    expect(evalCalc('abs(-3)*2')).toBe(6)
+    expect(evalCalc('2e3 + e - e')).toBeCloseTo(2000)
+    expect(evalCalc('-sqrt(4)^2')).toBe(-4)
+  })
+  it('evaluates a diode curve at a point', () => {
+    expect(evalWith('a*(exp(x/b)-1)', { a: 1e-12, x: 0.026, b: 0.026 })).toBeCloseTo(1.718e-12, 14)
+  })
+  it('rejects everything else', () => {
+    for (const bad of ['2a', 'foo(1)', 'constructor', 'Math.PI', '__proto__', 'x y', 'eval(1)', 'Sin(1)', 'PI', 'sin', 'sin 1', 'sin()', 'sin(1,2)', 'sin(1)(2)', 'pi(2)', '2pi']) expect(evalCalc(bad)).toBeNull()
+    expect(evalWith('x y', { x: 1 })).toBeNull()
+    expect(evalWith('constructor', { x: 1 })).toBeNull()
+    expect(evalWith('x.toString()', { x: 1 })).toBeNull()
+  })
+  it('gives null on domain errors and overflow', () => {
+    for (const bad of ['ln(-1)', 'sqrt(-1)', 'ln(0)', 'asin(2)', 'exp(1000)', '1/0']) expect(evalCalc(bad)).toBeNull()
+  })
+  it('a declared variable beats a constant or function name of the same letter', () => {
+    expect(evalWith('a*pi', { a: 2 })).toBeCloseTo(2 * Math.PI)
+    expect(evalWith('x', { x: 7 })).toBe(7)
+  })
+  it('limits nesting', () => {
+    expect(evalCalc('sin('.repeat(8) + '1' + ')'.repeat(8))).not.toBeNull()
+    expect(evalCalc('sin('.repeat(9) + '1' + ')'.repeat(9))).toBeNull()
+    expect(evalCalc('('.repeat(30) + '1' + ')'.repeat(30))).toBeNull()
+  })
+  it('is fast', () => {
+    const t = Date.now()
+    for (let i = 0; i < 5000; i++) evalWith('a*(exp(x/b)-1)+sin(x)', { a: 1, x: i / 5000, b: 2 })
+    expect(Date.now() - t).toBeLessThan(1000)
+  })
+  it('plots and grades with functions', () => {
+    const v = { x: { min: 0, max: 3, step: 1 } }
+    expect(sameExpr('sin(x)^2+cos(x)^2', '1', v)).toBe(true)
+    expect(gradeTyped('2sin(x)', '2*sin(x)', v)).toBe('right')
   })
 })

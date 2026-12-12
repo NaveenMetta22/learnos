@@ -8,6 +8,7 @@ import { levelName } from '../engine/levels.ts'
 import { DEFAULT_CONFIG, DEMO_CONFIG, topMastered } from '../engine/depth.ts'
 import { classify } from '../engine/profile.ts'
 import AddLine from './AddLine.tsx'
+import { courseConcepts } from '../courseConcepts.ts'
 import OpenPack from './OpenPack.tsx'
 
 interface Props {
@@ -24,7 +25,7 @@ interface Props {
   onOpenConcept: (courseId: string, conceptId: string) => void
   onNewCourse: (q: string, o: Outline, depth?: Depth) => void
   onAddToCourse: (c: Course, title: string) => void
-  onTrace: () => void
+  onMixed?: () => void
   onRename: (subject: string, to: string) => void
   onArchive: (id: string) => void
   archived: Course[]
@@ -77,7 +78,6 @@ export default function Home(p: Props) {
       <div className="wrap first">
         <div className="band"><h1>What do you want to learn?</h1></div>
         <AddLine starters courses={[]} onNewCourse={p.onNewCourse} onAddToCourse={p.onAddToCourse} />
-        <p><button className="link" onClick={p.onTrace}>Or trace an everyday thing: where does it come from?</button></p>
         <OpenPack />
       </div>
     )
@@ -106,7 +106,6 @@ export default function Home(p: Props) {
           <section aria-labelledby="add-h">
             <h2 id="add-h" className="shelfh">Add a topic</h2>
             <AddLine courses={p.courses} onNewCourse={p.onNewCourse} onAddToCourse={p.onAddToCourse} />
-            <p><button className="link" onClick={p.onTrace}>Or trace an everyday thing</button></p>
             <OpenPack />
           </section>
           <section className="due" aria-labelledby="due-h">
@@ -123,6 +122,7 @@ export default function Home(p: Props) {
                 ))}
               </ul>
             )}
+            {p.onMixed && new Set(due.filter((d) => !d.formula).map((d) => d.conceptId)).size >= 2 && <p><button className="link" onClick={p.onMixed}>Mixed review</button></p>}
             {due.length > 5 && <p className="muted small">and {due.length - 5} more</p>}
             {exams.map((x) => <p key={x.c.id} className="muted small">{x.c.title}: Exam in {x.days} day{x.days === 1 ? '' : 's'} · {x.n} to review</p>)}
           </section>
@@ -155,14 +155,15 @@ function Shelf({ field, courses, evidence, cfg, onOpenCourse, onOpenField, onRen
       </div>
       <ul className="spines">
         {courses.map((c) => {
-          const tops = c.concepts.map((k) => (evidence.some((e) => e.conceptId === k.id) ? topMastered(evidence, k.id, [0, 1, 2, 3, 4, 5, 6, 7], cfg) : -2))
+          const tops = courseConcepts(c).map((k) => (evidence.some((e) => e.conceptId === k.id) ? topMastered(evidence, k.id, [0, 1, 2, 3, 4, 5, 6, 7], cfg) : -2))
           return (
             <li key={c.id} className="spine">
               <button className="spinebtn" onClick={() => onOpenCourse(c.id)}>
-                <span className="ctitle">{c.title}</span>
+                <span className="ctitle" title={c.title}>{c.title}</span>
                 <span className="muted small">{c.intent.level}{c.intent.place ? `, ${c.intent.place}` : ''}{c.intent.region !== 'general' ? `, ${c.intent.region}` : ''}</span>
                 <span className="dots" role="img" aria-label={`${tops.filter((t) => t >= 0).length} of ${tops.length} concepts understood`}>
-                  {tops.map((t, i) => (<i key={i} className={t >= 0 ? 'k' : t === -1 ? 'p' : 'n'} title={t >= 0 ? `understood to ${levelName(t)}` : 'not yet'} />))}
+                  {(tops.length > 30 ? tops.slice(0, 29) : tops).map((t, i) => (<i key={i} className={t >= 0 ? 'k' : t === -1 ? 'p' : 'n'} title={t >= 0 ? `understood to ${levelName(t)}` : 'not yet'} />))}
+                  {tops.length > 30 && <span className="more muted small" aria-hidden="true">+{tops.length - 29}</span>}
                 </span>
                 <span className="muted small">opened {agoText(c.lastActiveAt)}</span>
               </button>

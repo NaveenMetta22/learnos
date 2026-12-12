@@ -17,7 +17,7 @@ export interface CiteResult {
 
 import { safeFetch } from './webreader.ts'
 
-const UA = 'learnos-dev/0.1 (open-source learning tool)'
+import { UA } from '../find/cache.ts'
 async function getJson(url: string): Promise<any> {
   const r = await safeFetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(9000) })
   if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}`)

@@ -11,15 +11,6 @@ export function gaming(recent: Evidence[]): boolean {
   return rushedWrong >= 3 || hintSpam >= 4
 }
 
-// How well felt confidence (1 unsure, 2 think so, 3 sure) matches results. Positive: overconfident. Negative: underconfident.
-export function confidenceGap(all: Evidence[]): number | null {
-  const rated = all.filter((e) => e.confidence)
-  if (rated.length < 4) return null
-  const conf = rated.reduce((n, e) => n + ((e.confidence! - 1) / 2), 0) / rated.length
-  const acc = rated.filter((e) => e.correct).length / rated.length
-  return Math.round((conf - acc) * 100) / 100
-}
-
 // Mixed practice: no two items from the same concept side by side when avoidable, keeping each concept's own order.
 export function interleave<T extends { conceptId: string }>(items: T[]): T[] {
   const left = [...items]

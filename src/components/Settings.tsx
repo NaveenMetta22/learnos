@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import * as drive from '../drive.ts'
-import { HOSTED, apiHeaders, hostedKeys, loadTokenPrefs, saveTokenPrefs } from '../keys.ts'
+import { HOSTED, apiHeaders, hostedKeys, loadRoutePrefs, loadTokenPrefs, saveRoutePrefs, saveTokenPrefs } from '../keys.ts'
 import CallLog from './CallLog.tsx'
 import { GuestSettings } from './Network.tsx'
 import { getStatus, type TokenView } from '../api.ts'
@@ -9,8 +9,9 @@ import { isUnlocked, NeedSecret, openText, protectionOn, sealObject } from '../p
 import { debugInUrl, saveDebug } from '../store.ts'
 import { Protect } from './Protect.tsx'
 import DiskNotice from './DiskNotice.tsx'
+import { getTiers, setBilling, DATA_USE, SOURCE_TEXT, type TierRow } from '../tierapi.ts'
 
-interface Keys { gemini: string[]; openrouter: { key: string; model: string; strong?: string } | null; nvidia: { key: string; model: string; strong?: string } | null; custom?: { key: string; base?: string; host?: string; model: string; strong?: string } | null; search?: { provider: string; key: string } | null }
+interface Keys { gemini: string[]; geminiStrong?: string; openrouter: { key: string; model: string; strong?: string } | null; nvidia: { key: string; model: string; strong?: string } | null; custom?: { key: string; base?: string; host?: string; model: string; strong?: string } | null; search?: { provider: string; key: string } | null }
 type Prov = 'gemini' | 'openrouter' | 'nvidia' | 'custom'
 // Base addresses and key pages come from each vendor's own docs (see docs/PROVIDERS.md for which were checked).
 const PRESETS = [
@@ -24,8 +25,6 @@ const PRESETS = [
   { id: 'anthropic', name: 'Anthropic (its OpenAI-compatible address)', base: 'https://api.anthropic.com/v1', keys: 'https://platform.claude.com/keys/api-keys' },
   { id: 'other', name: 'Other…', base: '', keys: '' },
 ]
-// Free open-weight models on OpenRouter (names checked against its public list), tried in this order.
-const OR_FREE = 'meta/muse-ember-1.1:free,nvidia/nemotron-3.5-super-vl:free,nvidia/nemotron-3-ultra-550b-a55b:free'
 const TAIL = ['Paste it above and press Add key. Never share this key or paste it into chat.', "Check the provider's page, steps can change. Provider terms may require you to be 18 or older.", 'If the key is paid, set a spending cap or budget alert in the provider account so a mistake cannot cost you much.']
 const STEPS: Record<string, string[]> = {
   gemini: ['Open aistudio.google.com in your browser.', 'Sign in with your Google account.', 'Press "Get API key".', 'Press "Create API key" and pick a project if asked.', 'Press the copy button next to the new key.'],
@@ -50,11 +49,30 @@ async function call(body: unknown): Promise<Keys> {
 export default function Settings({ open, onClose, demo, onDemo, name, onName, aiLine, onKeysChanged }: { open: boolean; onClose: () => void; demo: boolean; onDemo: (v: boolean) => void; name: string; onName: (v: string) => void; aiLine: string; onKeysChanged: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [tp, setTp] = useState(loadTokenPrefs)
+  const [route, setRoute] = useState(loadRoutePrefs)
   const [dev, setDev] = useState(() => { try { return localStorage.getItem('learnos.debug') === '1' } catch { return false } })
+  const [link, setLink] = useState(() => { try { return localStorage.getItem('learnos.link') !== '0' } catch { return true } })
   const [tv, setTv] = useState<TokenView | null>(null)
   const setPrefs = (n: typeof tp) => { setTp(n); saveTokenPrefs(n); getStatus().then((s) => setTv(s.tokens ?? null)).catch(() => {}) }
   useEffect(() => { if (open) getStatus().then((s) => setTv(s.tokens ?? null)).catch(() => {}) }, [open])
   const n = (x: number) => x.toLocaleString('en-US')
+  const [tiers, setTiers] = useState<TierRow[]>([])
+  const refreshTiers = () => { if (!HOSTED) getTiers().then(setTiers).catch(() => {}) }
+  const billing = (provider: string, index: number, on: boolean) => { setBilling(provider, index, on).then((t) => t.length && setTiers(t)).catch(() => {}) }
+  // One block under each key row: tier and where we know it from, today's use, the billing switch (Gemini and other providers only), and what happens to your text.
+  const tierBlock = (provider: string, index: number) => {
+    const t = tiers.find((x) => x.provider === provider && x.index === index)
+    if (!t) return null
+    const note = provider === 'custom' ? null : DATA_USE[provider]?.(t.paid)
+    return (
+      <li className="muted small" data-tier={provider}>
+        <div>Tier: {t.label} ({SOURCE_TEXT[t.source] ?? t.source}). Today: {t.today.calls} {t.today.calls === 1 ? 'call' : 'calls'}, {t.today.q429} quota {t.today.q429 === 1 ? 'error' : 'errors'}.{t.limits ? ` Free model limits: ${t.limits}.` : ''}</div>
+        {t.inference && <div>{t.inference}</div>}
+        {(provider === 'gemini' || provider === 'custom') && <label><input type="checkbox" checked={!!t.billing} onChange={(e) => billing(provider, index, e.target.checked)} /> Billing is on for this key's project</label>}
+        {note && <div>{note}</div>}
+      </li>
+    )
+  }
   const [keys, setKeys] = useState<Keys | null>(null)
   const [prov, setProv] = useState<Prov>('gemini')
   const [base, setBase] = useState('')
@@ -62,6 +80,8 @@ export default function Settings({ open, onClose, demo, onDemo, name, onName, ai
   const [preset, setPreset] = useState('other')
   const [key, setKey] = useState('')
   const [model, setModel] = useState('')
+  const [auto, setAuto] = useState(true) // "auto" tells the server to find free models itself
+  const pickable = prov === 'openrouter' || prov === 'nvidia'
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [sure, setSure] = useState('')
@@ -118,12 +138,12 @@ export default function Settings({ open, onClose, demo, onDemo, name, onName, ai
   useEffect(() => {
     const d = ref.current
     if (!d) return
-    if (open && !d.open) { d.showModal(); call({ action: 'list' }).then(setKeys).catch(() => {}) }
+    if (open && !d.open) { d.showModal(); call({ action: 'list' }).then((k) => { setKeys(k); refreshTiers() }).catch(() => {}) }
     if (!open && d.open) d.close()
   }, [open])
   const run = async (body: unknown) => {
     setBusy(true); setErr('')
-    try { setKeys(await call(body)); setKey(''); setStrong(''); onKeysChanged() } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+    try { setKeys(await call(body)); setKey(''); setStrong(''); onKeysChanged(); refreshTiers() } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
   }
   const runSearch = async (body: unknown) => {
     setBusy(true); setErr('')
@@ -132,7 +152,7 @@ export default function Settings({ open, onClose, demo, onDemo, name, onName, ai
   return (
     <dialog ref={ref} className="settings" aria-labelledby="set-h" onClose={onClose}>
       <div className="between"><h2 id="set-h">Settings</h2><button onClick={onClose}>Close</button></div>
-      <DiskNotice errors={false} />
+      <DiskNotice errors={false} sync={false} />
 
       <h3 className="shelfh">You</h3>
       <label className="lbl" htmlFor="nm">Your name (stays on this device)</label>
@@ -142,8 +162,32 @@ export default function Settings({ open, onClose, demo, onDemo, name, onName, ai
 
       <h3 className="shelfh">AI use</h3>
       <label className="small"><input type="checkbox" checked={tp.saver} onChange={(e) => setPrefs({ ...tp, saver: e.target.checked })} /> Saver mode. Saves AI use: shorter answers and a lighter model.</label>
+      <label className="small"><input type="checkbox" checked={tp.bestLessons} onChange={(e) => setPrefs({ ...tp, bestLessons: e.target.checked })} /> Use the best model for lessons</label>
+      <p className="muted small">Uses more of your quota and is a little slower, but lessons are written by the stronger model.</p>
+      <label className="small"><input type="checkbox" checked={link} onChange={(e) => { setLink(e.target.checked); try { localStorage.setItem('learnos.link', e.target.checked ? '1' : '0') } catch { /* storage unavailable */ } }} /> Link new lessons to what I already learned</label>
+      <p className="muted small">When on, short notes from your earlier courses (their names and key results) are sent with a new lesson request to your chosen AI provider, so it does not repeat what you know. Off sends only the topic.</p>
+      {keys && (keys.gemini.length > 0 || keys.openrouter || keys.nvidia || keys.custom) && !keys.geminiStrong && !keys.openrouter?.strong && !keys.nvidia?.strong && !keys.custom?.strong && <p className="muted small">You set one model; it does both jobs.</p>}
+      {keys && (() => {
+        const all: [string, string][] = [['gemini', 'Gemini'], ['openrouter', 'OpenRouter'], ['nvidia', 'NVIDIA'], ['custom', 'Custom']]
+        const has = (k: string) => (k === 'gemini' ? keys.gemini.length > 0 : !!(keys as unknown as Record<string, unknown>)[k])
+        const have = all.filter(([k]) => has(k))
+        const pick = (which: 'writer' | 'worker', v: string) => { const n = { ...route, [which]: v }; setRoute(n); saveRoutePrefs(n) }
+        const sel = (which: 'writer' | 'worker', id: string, label: string) => (
+          <>
+            <label className="lbl" htmlFor={id}>{label}</label>
+            <select id={id} value={have.some(([k]) => k === route[which]) ? route[which] : ''} onChange={(e) => pick(which, e.target.value)}>
+              <option value="">Automatic</option>
+              {all.map(([k, name]) => <option key={k} value={k} disabled={!has(k)}>{name}</option>)}
+            </select>
+          </>
+        )
+        return have.length > 0 ? <>{sel('writer', 'rt-writer', 'Lessons and plans')}{sel('worker', 'rt-worker', 'Quick checks')}<p className="muted small">Pick which key writes lessons and plans and which does the quick checks. Automatic uses the first key that works.</p></> : null
+      })()}
       <label className="lbl" htmlFor="tlim">AI use limit per day (0 = no limit)</label>
       <input id="tlim" type="number" min={0} step={10000} value={tp.limit} onChange={(e) => setPrefs({ ...tp, limit: Math.max(0, Math.floor(Number(e.target.value)) || 0) })} />
+      <label className="lbl" htmlFor="tcap">Spending cap per day in US dollars (0 = no cap)</label>
+      <input id="tcap" type="number" min={0} step={0.5} value={tp.costCap} onChange={(e) => setPrefs({ ...tp, costCap: Math.max(0, Number(e.target.value) || 0) })} />
+      <p className="muted small">Counted from tokens times the model's list price. Models without a known price count tokens only, so this is a guide, not a bill.{(tv as { costUsd?: number } | null)?.costUsd !== undefined ? ` Today: about $${((tv as { costUsd?: number }).costUsd ?? 0).toFixed(4)}.` : ''}</p>
       {tv && (
         <>
           <p className="muted small">Today: {n(tv.total)} units of AI use{tp.limit > 0 ? ` of ${n(tp.limit)}` : ''}. Details: these are tokens, as counted by the provider. “est.” means we estimated.</p>
@@ -158,25 +202,34 @@ export default function Settings({ open, onClose, demo, onDemo, name, onName, ai
       <p className="muted small">{aiLine} Add as many as you like, free or paid. If one runs out of quota the next one is used. {HOSTED ? 'Your key stays in this browser and is sent only with your own requests, so the server can call the model for you. It is not stored on the server. (Encrypting it in this browser is planned.)' : 'Keys are saved in a file on this computer and are never sent to the browser.'}</p>
       <ul className="plain">
         {keys?.gemini.map((k, i) => (
-          <li key={i} className="between"><span>Google Gemini key {k}{i === 0 ? ' (main)' : ''}</span>{i === 0 && <span><button className="link small" onClick={() => testKey('gemini')}>Test this key</button> {tests.gemini}</span>}<button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'gemini', index: i })}>Remove</button></li>
+          <Fragment key={i}><li className="between"><span>Google Gemini key {k}{i === 0 ? ' (main)' : ''}{i === 0 && keys.geminiStrong ? ` · lessons: ${keys.geminiStrong}` : ''}</span>{i === 0 && <span><button className="link small" onClick={() => testKey('gemini')}>Test this key</button> {tests.gemini}</span>}<button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'gemini', index: i })}>Remove</button></li>{tierBlock('gemini', i)}</Fragment>
         ))}
-        {keys?.openrouter && <li className="between"><span>OpenRouter key {keys.openrouter.key} · {keys.openrouter.model}</span><span><button className="link small" onClick={() => testKey('openrouter')}>Test this key</button> {tests.openrouter}</span><button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'openrouter' })}>Remove</button></li>}
-        {keys?.nvidia && <li className="between"><span>NVIDIA key {keys.nvidia.key} · {keys.nvidia.model}</span><span><button className="link small" onClick={() => testKey('nvidia')}>Test this key</button> {tests.nvidia}</span><button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'nvidia' })}>Remove</button></li>}
-        {keys?.custom && <li className="between"><span>Other provider {keys.custom.host ?? keys.custom.base} key {keys.custom.key} · {keys.custom.model}{keys.custom.strong ? ` · strong: ${keys.custom.strong}` : ''}</span><span><button className="link small" onClick={() => testKey('custom')}>Test this key</button> {tests.custom}</span><button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'custom' })}>Remove</button></li>}
+        {keys?.openrouter && <><li className="between"><span>OpenRouter key {keys.openrouter.key} · {keys.openrouter.model}</span><span><button className="link small" onClick={() => testKey('openrouter')}>Test this key</button> {tests.openrouter}</span><button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'openrouter' })}>Remove</button></li>{tierBlock('openrouter', 0)}</>}
+        {keys?.nvidia && <><li className="between"><span>NVIDIA key {keys.nvidia.key} · {keys.nvidia.model}</span><span><button className="link small" onClick={() => testKey('nvidia')}>Test this key</button> {tests.nvidia}</span><button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'nvidia' })}>Remove</button></li>{tierBlock('nvidia', 0)}</>}
+        {keys?.custom && <><li className="between"><span>Other provider {keys.custom.host ?? keys.custom.base} key {keys.custom.key} · {keys.custom.model}{keys.custom.strong ? ` · lessons: ${keys.custom.strong}` : ''}</span><span><button className="link small" onClick={() => testKey('custom')}>Test this key</button> {tests.custom}</span><button className="link small" disabled={busy} onClick={() => run({ action: 'remove', provider: 'custom' })}>Remove</button></li>{tierBlock('custom', 0)}</>}
         {keys && keys.gemini.length === 0 && !keys.openrouter && !keys.nvidia && !keys.custom && <li className="muted small">No key yet.</li>}
       </ul>
-      <form onSubmit={(e) => { e.preventDefault(); run({ action: 'add', provider: prov, key, model, base, strongModel: strong }) }} className="stack">
+      <form onSubmit={(e) => { e.preventDefault(); run({ action: 'add', provider: prov, key, model: pickable && auto ? 'auto' : model, base, strongModel: strong }) }} className="stack">
         <label className="lbl" htmlFor="kp">Add a key</label>
-        <select id="kp" value={prov} onChange={(e) => { setProv(e.target.value as Prov); setModel(''); setStrong(''); setBase(''); setPreset('other') }}>
+        <select id="kp" value={prov} onChange={(e) => { setProv(e.target.value as Prov); setAuto(true); setModel(''); setStrong(''); setBase(''); setPreset('other') }}>
           <option value="gemini">Google Gemini</option>
           <option value="openrouter">OpenRouter</option>
           <option value="nvidia">NVIDIA</option>
           <option value="custom">Another provider (any OpenAI-compatible)</option>
         </select>
         {prov !== 'gemini' && prov !== 'custom' && <p className="muted small">{prov === 'openrouter' ? 'OpenRouter' : 'NVIDIA'} is used when Gemini is out of quota, or on its own if it is the only key. Lessons and written answers sent for checking then go to that provider.</p>}
-        {prov === 'openrouter' && <input aria-label="OpenRouter model names" placeholder="vendor/model-name, another/model-name" value={model} onChange={(e) => setModel(e.target.value)} />}
-        {prov === 'openrouter' && <button type="button" className="link small" onClick={() => setModel(OR_FREE)}>Use the three free models (Muse Ember, Nemotron Super VL, Nemotron Ultra)</button>}
-        {prov === 'nvidia' && <input aria-label="NVIDIA model name (optional)" placeholder="nvidia/nemotron-3-ultra-550b-a55b (default)" value={model} onChange={(e) => setModel(e.target.value)} />}
+        {pickable && (
+          <>
+            <label className="lbl" htmlFor="mm">Models</label>
+            <select id="mm" value={auto ? 'auto' : 'choose'} onChange={(e) => { setAuto(e.target.value === 'auto'); setModel('') }}>
+              <option value="auto">Models: Auto (recommended)</option>
+              <option value="choose">I choose</option>
+            </select>
+            {auto && <p className="muted small">Free models can be slower, have daily limits, and the provider may use your text to improve its models. Add a paid key in the lessons model box for better lessons.</p>}
+          </>
+        )}
+        {prov === 'openrouter' && !auto && <input aria-label="Questions and checks model" placeholder="vendor/model-name, another/model-name" value={model} onChange={(e) => setModel(e.target.value)} />}
+        {prov === 'nvidia' && !auto && <input aria-label="Questions and checks model (optional)" placeholder="nvidia/nemotron-3-ultra-550b-a55b (default)" value={model} onChange={(e) => setModel(e.target.value)} />}
         {prov === 'custom' && (
           <>
             <label className="lbl" htmlFor="pp">Provider</label>
@@ -184,11 +237,11 @@ export default function Settings({ open, onClose, demo, onDemo, name, onName, ai
               {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
             <input aria-label="Provider web address" placeholder="https://api.example.com/v1" value={base} onChange={(e) => setBase(e.target.value)} />
-            <input aria-label="Model name" placeholder="the provider's fast, cheaper model name" value={model} onChange={(e) => setModel(e.target.value)} />
+            <input aria-label="Questions and checks model" placeholder="the provider's fast, cheaper model name" value={model} onChange={(e) => setModel(e.target.value)} />
           </>
         )}
-        {prov !== 'gemini' && <input aria-label="Strong model (optional)" placeholder="Strong model (optional): a larger model name from the same provider" value={strong} onChange={(e) => setStrong(e.target.value)} />}
-        {prov !== 'gemini' && <p className="muted small">Strong model (optional): used for harder tasks like the first lesson of a deep rung. Pick a better, maybe paid, model here.</p>}
+        <input aria-label="Lessons and diagnosis model (optional)" placeholder={prov === 'gemini' ? 'gemini-pro-latest' : 'A larger model name from the same provider'} value={strong} onChange={(e) => setStrong(e.target.value)} />
+        <p className="muted small">Lessons and diagnosis model (optional): writes the lessons and the diagnosis. Pick a better, maybe paid, model here.{prov === 'gemini' ? ' It is saved with the key you add.' : ''}</p>
         {prov === 'custom' && <p className="muted small">Paid models charge your own account with the provider, so set a spending limit there. We never see your key: {HOSTED ? 'it stays in this browser and goes only with your own requests.' : 'it stays in a file on this computer.'}</p>}
         <details>
           <summary className="small">How to get a key</summary>
@@ -196,7 +249,7 @@ export default function Settings({ open, onClose, demo, onDemo, name, onName, ai
           <p className="muted small">{TAIL[1]} {TAIL[2]}</p>
         </details>
         <input aria-label="API key" type="password" autoComplete="off" placeholder="Paste the key" value={key} onChange={(e) => setKey(e.target.value)} />
-        <button className="primary" disabled={busy || key.length < 15 || (prov === 'openrouter' && model.length < 3) || (prov === 'custom' && (model.length < 3 || base.length < 8))}>Add key</button>
+        <button className="primary" disabled={busy || key.length < 15 || (prov === 'openrouter' && !auto && model.length < 3) || (prov === 'custom' && (model.length < 3 || base.length < 8))}>Add key</button>
       </form>
       {err && <p className="err" role="alert">{err}</p>}
 

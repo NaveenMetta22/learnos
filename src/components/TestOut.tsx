@@ -1,9 +1,10 @@
-import { useId, useState } from 'react'
+import MathText from './MathText.tsx'
+import { useEffect, useId, useState } from 'react'
 import type { Evidence, Item } from '../types.ts'
 import { gradeItem } from '../api.ts'
 import { parseNumber } from '../engine/grade.ts'
 import { sessionId } from '../store.ts'
-import { markTestedOut } from '../db.ts'
+import { markTestedOut, markTestOutTried, testOutTried } from '../db.ts'
 
 // A short check for someone who already knows an idea. No hints, no retries, no skip: the idea counts as cleared only through the same
 // correct answers the lesson would have needed (see conceptCleared). Two misses end it, and the lesson is the way forward.
@@ -19,18 +20,20 @@ export default function TestOut({ conceptId, title, evidence, loadItems, onEvide
   const [finished, setFinished] = useState(false)
   const [log, setLog] = useState<Evidence[]>([])
   const uid = useId()
-  const blockKey = `learnos.testout.${conceptId}`
-  const [blocked] = useState(() => localStorage.getItem(blockKey) === '1')
+  const [blocked, setBlocked] = useState(false) // a check that was started once is over, finished or not (db.meta `testout-tried:<id>`)
+  useEffect(() => { let on = true; testOutTried(conceptId).then((t) => { if (on) setBlocked(t) }); return () => { on = false } }, [conceptId])
 
   async function start() {
     setBusy(true); setErr('')
     try {
+      if (await testOutTried(conceptId)) { setBlocked(true); return }
       const seen = new Set(evidence.filter((e) => e.conceptId === conceptId).map((e) => e.itemId))
       const fresh = (await loadItems()).filter((x) => !seen.has(x.id))
       const pick: Item[] = []
       for (const kind of ['core', 'transfer', 'why'] as const) { const f = fresh.find((x) => x.kind === kind && !pick.includes(x)); if (f) pick.push(f) }
       for (const x of fresh) if (pick.length < 3 && !pick.includes(x)) pick.push(x)
       if (pick.length < 3 || !pick.some((x) => x.kind === 'transfer' || x.kind === 'why')) throw new Error('Not enough new questions for a check. Start the lesson instead.')
+      await markTestOutTried(conceptId) // BEFORE the first question shows: leaving or reloading now still counts as a failed check
       setItems(pick)
     } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
   }
@@ -45,15 +48,16 @@ export default function TestOut({ conceptId, title, evidence, loadItems, onEvide
       if (item.type === 'text' && !answer.trim()) return
       ok = (await gradeItem(item, { choice, answer })).ok
     } catch (e: any) { setErr(e.message); return } finally { setBusy(false) }
-    const rec: Evidence = { itemId: item.id, conceptId, rung: 0, kind: item.kind, correct: ok, hintsUsed: 0, session: sessionId(), at: Date.now() }
+    const rec: Evidence = { itemId: item.id, conceptId, rung: 0, kind: item.kind, correct: ok, hintsUsed: 0, session: sessionId(), at: Date.now(), source: 'testout' }
     const all = [...log, rec]
     setLog(all)
+    onEvidence(rec) // every answer is evidence the moment it is given
     const w = wrong + (ok ? 0 : 1)
     if (ok) setRight((r) => r + 1); else setWrong(w)
     setAnswer(''); setChoice(null)
     if (w >= 2 || i + 1 >= items!.length) {
-      // Answers count only from an attempt that passed; a failed attempt closes the check, so it cannot be retaken until a guess lands.
-      if (w === 0) { await markTestedOut(conceptId); all.forEach(onEvidence) } else localStorage.setItem(blockKey, '1')
+      // Only a check with every answer right clears the idea; any other end leaves it for the lesson, and the check cannot be retaken.
+      if (w === 0 && ok) await markTestedOut(conceptId)
       setFinished(true)
     } else setI(i + 1)
   }
@@ -79,10 +83,10 @@ export default function TestOut({ conceptId, title, evidence, loadItems, onEvide
   return (
     <div className="testout">
       <p className="muted small">Question {i + 1} of {items.length}. No hints here, and the first answer counts.</p>
-      <p>{item.prompt}</p>
+      <p><MathText text={item.prompt} /></p>
       {item.type === 'mcq' && (
         <fieldset><legend className="sr">Choose one</legend>
-          {item.options?.map((o, k) => (<label key={k} className="opt"><input type="radio" name={`${uid}-${i}`} checked={choice === k} onChange={() => setChoice(k)} /> {o}</label>))}
+          {item.options?.map((o, k) => (<label key={k} className="opt"><input type="radio" name={`${uid}-${i}`} checked={choice === k} onChange={() => setChoice(k)} /> <MathText text={o} /></label>))}
         </fieldset>
       )}
       {item.type !== 'mcq' && <><label className="sr" htmlFor={`${uid}-a`}>Your answer</label><textarea id={`${uid}-a`} rows={item.type === 'text' ? 3 : 1} value={answer} onChange={(e) => setAnswer(e.target.value)} /></>}

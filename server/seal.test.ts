@@ -31,11 +31,11 @@ describe('sealed items', () => {
     const m2: any = sealItem(mcq)
     expect((await gradeSealed(m2.keyId, 0, '', noCheck)).afterwards).toBe('The Sun makes its own light.')
   })
-  it('drop lesson text and worked examples that hold a question answer', () => {
+  it('keep lesson text and worked examples that hold a question answer (teach fully)', () => {
     const r: any = sealConcept({ rungs: [{ predict: 'p', explanation: 'So the total is 4242.', example: 'Like a jar of beans.', practical: { example: { problem: 'x', steps: ['a'], answer: 4242, unit: '' }, numerical: { problem: 'y', steps: [], answer: 7 } }, items: [{ type: 'number', prompt: 'How many?', answerNumber: 4242, afterwards: 'x' }] }] })
-    expect(r.rungs[0].explanation).toBe('')
+    expect(r.rungs[0].explanation).toBe('So the total is 4242.')
     expect(r.rungs[0].example).toBe('Like a jar of beans.')
-    expect(r.rungs[0].practical.example).toBeUndefined()
+    expect(r.rungs[0].practical.example).toBeDefined()
     expect(r.rungs[0].practical.numerical).toBeDefined()
   })
   it('send free text to the checker and fail on an unknown key', async () => {
@@ -46,16 +46,16 @@ describe('sealed items', () => {
 })
 
 describe('sealConcept new fields', () => {
-  it('drops hook, why, mix-ups and meet-again lines that name the answer', () => {
+  it('drops a hook that names the answer; why, mix-ups and meet-again are teaching and stay', () => {
     const r: any = sealConcept({
-      rungs: [{ rung: 0, predict: 'Notice the Sun?', why: 'Fine text.', items: [mcq] }],
+      rungs: [{ rung: 0, predict: 'Notice the Sun?', why: 'Fine text.', explanation: 'We study the Sun, the Moon and a Mirror.', items: [mcq] }],
       meetAgain: ['In physics: the Sun is the answer', 'In art: light and shade'],
       misconceptions: [{ wrong: 'x', fix: 'Sun again' }, { wrong: 'ok', fix: 'fine' }],
     })
     expect(r.rungs[0].predict).toBeUndefined()
     expect(r.rungs[0].why).toBe('Fine text.')
-    expect(r.meetAgain).toEqual(['In art: light and shade'])
-    expect(r.misconceptions).toEqual([{ wrong: 'ok', fix: 'fine' }])
+    expect(r.meetAgain).toHaveLength(2)
+    expect(r.misconceptions).toHaveLength(2)
   })
 })
 
@@ -109,17 +109,17 @@ describe('sealConcept explanation leaks', () => {
     const r: any = sealConcept({ title: 'Friction', rungs: [{ rung: 0, label: 'Notice', predict: 'p', explanation: 'Friction slows things. It acts on rough floors.', items: [friction] }] })
     expect(r.rungs[0].explanation).toBe('Friction slows things. It acts on rough floors.')
   })
-  it('removes only the sentence holding an answer, and only this rung\'s answers count', () => {
+  it('never removes a sentence that holds an answer', () => {
     const r: any = sealConcept({ title: 'Motion', rungs: [
       { rung: 0, label: 'Notice', predict: 'p', explanation: 'Things move. The force is friction here. Floors differ.', items: [friction] },
       { rung: 1, label: 'Name', predict: 'p', explanation: 'Friction appears again.', items: [{ ...friction, options: ['gravity', 'heat', 'light'] }] },
     ] })
-    expect(r.rungs[0].explanation).toBe('Things move. Floors differ.')
+    expect(r.rungs[0].explanation).toBe('Things move. The force is friction here. Floors differ.')
     expect(r.rungs[1].explanation).toBe('Friction appears again.')
   })
-  it('catches a short number stated as a result', () => {
+  it('keeps a short number stated as a result in the explanation', () => {
     const r: any = sealConcept({ rungs: [{ rung: 0, predict: 'p', explanation: 'Count them. 3 x 4 = 12. Done.', items: [{ type: 'number', prompt: 'How many?', answerNumber: 12, afterwards: 'x' }] }] })
-    expect(r.rungs[0].explanation).toBe('Count them. Done.')
+    expect(r.rungs[0].explanation).toBe('Count them. 3 x 4 = 12. Done.')
   })
 })
 
@@ -127,5 +127,19 @@ describe('sealConcept terms', () => {
   it('keeps only terms used in the explanation', () => {
     const r: any = sealConcept({ rungs: [{ rung: 0, predict: 'p', explanation: 'A balise is a small box between the rails.', terms: [{ term: 'balise', plain: 'a small box on the track' }, { term: 'curve', plain: 'not used' }], items: [] }] })
     expect(r.rungs[0].terms).toEqual([{ term: 'balise', plain: 'a small box on the track' }])
+  })
+})
+
+describe('sealConcept untaught terms', () => {
+  it('drops an item naming devices never taught, keeps one taught in an earlier rung, flags the rung', () => {
+    const q = (o: string[]) => ({ kind: 'core', type: 'mcq', prompt: 'Which switch is it?', options: o, correctIndex: 0, afterwards: 'x', basedOn: 'a' })
+    const r: any = sealConcept({ rungs: [
+      { rung: 0, explanation: 'A MOSFET is a switch with a gate.', items: [] },
+      { rung: 1, explanation: 'Switches named semiconductors matter.', items: [q(['Diode', 'MOSFET']), q(['MOSFET', 'Thyristor'])] },
+    ] })
+    expect(r.rungs[1].items).toHaveLength(0)
+    expect(r.rungs[1].needsRetry).toBe(true)
+    const ok: any = sealConcept({ rungs: [{ rung: 0, explanation: 'A MOSFET and a Diode are switches.', items: [q(['Diode', 'MOSFET'])] }] })
+    expect(ok.rungs[0].items).toHaveLength(1)
   })
 })

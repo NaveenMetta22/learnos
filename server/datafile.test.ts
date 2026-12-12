@@ -5,7 +5,7 @@ import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { handleApi } from './api.ts'
-import { DATA_MAX, dataFile, loadSnapshot, saveSnapshot } from './datafile.ts'
+import { BACKUPS_KEPT, DATA_MAX, backupDir, dataFile, loadSnapshot, patchSnapshot, saveSnapshot, snapshotMeta } from './datafile.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'learnos-data-'))
 process.env.LEARNOS_DATA_DIR = path.join(dir, 'nested')
@@ -13,7 +13,7 @@ const snap = (n: number) => ({ app: 'learnos', schema: 2, exportedAt: '', tables
 let local: http.Server, hosted: http.Server, lp = 0, hp = 0
 const listen = (h: boolean) => new Promise<http.Server>((ok) => { const s = http.createServer((q, r) => { void handleApi(q, r, { hosted: h, allowed: ['localhost:8787'] }) }); s.listen(0, '127.0.0.1', () => ok(s)) })
 const call = (port: number, method: string, body?: string, headers: Record<string, string> = {}) => new Promise<{ status: number; text: string }>((ok, no) => {
-  const req = http.request({ port, host: '127.0.0.1', method, path: '/data', headers: { host: 'localhost:8787', ...(body !== undefined ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } : {}), ...headers } }, (r) => { let t = ''; r.on('data', (c) => (t += c)); r.on('end', () => ok({ status: r.statusCode ?? 0, text: t })) })
+  const req = http.request({ agent: false, port, host: '127.0.0.1', method, path: '/data', headers: { host: 'localhost:8787', ...(body !== undefined ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } : {}), ...headers } }, (r) => { let t = ''; r.on('data', (c) => (t += c)); r.on('end', () => ok({ status: r.statusCode ?? 0, text: t })) })
   req.on('error', no); req.end(body)
 })
 beforeAll(async () => { local = await listen(false); lp = (local.address() as AddressInfo).port; hosted = await listen(true); hp = (hosted.address() as AddressInfo).port })
@@ -60,5 +60,106 @@ describe('encrypted copy', () => {
     expect(() => saveSnapshot(snap(7))).toThrow(/protected/)
     expect(() => saveSnapshot({ ...snap(7), allowPlain: true })).not.toThrow()
     expect(JSON.stringify(loadSnapshot()!.snapshot)).not.toContain('allowPlain')
+  })
+})
+
+describe('backups, conflicts and the closing-page patch', () => {
+  const fresh = () => { fs.rmSync(path.dirname(dataFile()), { recursive: true, force: true }) }
+  const withDev = (n: number, device: string, extra: Record<string, unknown> = {}) => ({ ...snap(n), device, ...extra })
+  it('keeps only the last 10 timestamped backups, oldest removed first', async () => {
+    fresh()
+    for (let i = 0; i < BACKUPS_KEPT + 4; i++) { saveSnapshot(snap(i), { backupGapMs: 0 }); await new Promise((r) => setTimeout(r, 3)) }
+    const names = fs.readdirSync(backupDir()).sort()
+    expect(names).toHaveLength(BACKUPS_KEPT)
+    // the newest backup is the copy that was replaced last (save #n keeps save #n-1)
+    expect(JSON.parse(fs.readFileSync(path.join(backupDir(), names[names.length - 1]), 'utf8')).tables.courses[0].id).toBe(`c${BACKUPS_KEPT + 2}`)
+    expect(fs.existsSync(dataFile() + '.bak')).toBe(true)
+  })
+  it('does not make a timestamped backup on every save', () => {
+    fresh()
+    saveSnapshot(snap(1)); saveSnapshot(snap(2)); saveSnapshot(snap(3))
+    expect((fs.existsSync(backupDir()) ? fs.readdirSync(backupDir()) : []).length).toBeLessThanOrEqual(1)
+  })
+  it('refuses a save from a device that has not seen the latest copy (409 CONFLICT) and writes nothing', () => {
+    fresh()
+    const first = saveSnapshot(withDev(1, 'laptop'))
+    saveSnapshot(withDev(2, 'tablet'), { base: first.savedAt }) // the tablet had seen the laptop's copy: fine
+    expect(() => saveSnapshot(withDev(3, 'laptop'), { base: first.savedAt })).toThrow(/Another device/) // the laptop has not seen the tablet's save
+    expect((loadSnapshot()!.snapshot as any).tables.courses[0].id).toBe('c2')
+    try { saveSnapshot(withDev(3, 'laptop'), { base: first.savedAt }) } catch (e: any) { expect(e.status).toBe(409); expect(e.code).toBe('CONFLICT') }
+    expect(() => saveSnapshot(withDev(3, 'tablet'), { base: first.savedAt })).not.toThrow() // the same device may always continue
+    expect(() => saveSnapshot(withDev(4, 'laptop'))).not.toThrow() // an older client that sends no base is not checked
+  })
+  it('reads the base from the x-learnos-base header over HTTP', async () => {
+    fresh()
+    const o = { origin: 'http://localhost:8787' }
+    const a = JSON.parse((await call(lp, 'POST', JSON.stringify(withDev(1, 'laptop')), o)).text)
+    await call(lp, 'POST', JSON.stringify(withDev(2, 'tablet')), { ...o, 'x-learnos-base': a.savedAt })
+    const r = await call(lp, 'POST', JSON.stringify(withDev(3, 'laptop')), { ...o, 'x-learnos-base': a.savedAt })
+    expect(r.status).toBe(409)
+    expect(JSON.parse(r.text).code).toBe('CONFLICT')
+  })
+  it('a Home resume patch (view, tab, settings) round-trips', () => {
+    fresh()
+    const s0 = saveSnapshot({ ...snap(1), device: 'laptop', tables: { courses: [], progress: [], meta: [] } })
+    patchSnapshot({ device: 'laptop', base: s0.savedAt, resume: { key: 'resume', value: { view: 'home', tab: 'apply', settings: true, evil: 'x' }, updatedAt: 300 } })
+    expect((loadSnapshot()!.snapshot as any).tables.meta[0].value).toEqual({ courseId: undefined, conceptId: undefined, field: undefined, view: 'home', tab: 'apply', settings: true, at: 300 })
+    patchSnapshot({ device: 'laptop', resume: { key: 'resume', value: { view: 'evil', tab: 'A b' }, updatedAt: 400 } })
+    expect((loadSnapshot()!.snapshot as any).tables.meta[0].value.view).toBeUndefined()
+  })
+  it('merges a small progress patch by updatedAt, never over newer rows, and records who saved', () => {
+    fresh()
+    const s0 = saveSnapshot({ ...snap(1), device: 'laptop', tables: { courses: [{ id: 'c1' }], progress: [{ conceptId: 'c1.a', courseId: 'c1', state: { rung: 1 }, updatedAt: 100 }], meta: [] } })
+    const out = patchSnapshot({ device: 'laptop', base: s0.savedAt, progress: [{ conceptId: 'c1.a', state: { rung: 2, guess: 'g' }, updatedAt: 200 }, { conceptId: 'c1.b', state: { rung: 0 }, updatedAt: 50 }, { conceptId: '', state: {}, updatedAt: 1 }, { nope: 1 }], resume: { key: 'resume', value: { courseId: 'c1', conceptId: 'c1.a', at: 200, evil: 'x' }, updatedAt: 200 } })
+    expect(out.synced).toBe(true)
+    const t = (loadSnapshot()!.snapshot as any).tables
+    expect(t.progress.find((r: any) => r.conceptId === 'c1.a').state).toEqual({ rung: 2, guess: 'g' })
+    expect(t.progress).toHaveLength(2)
+    expect(t.meta[0].value).toEqual({ courseId: 'c1', conceptId: 'c1.a', field: undefined, at: 200 })
+    patchSnapshot({ device: 'laptop', progress: [{ conceptId: 'c1.a', state: { rung: 0 }, updatedAt: 10 }] }) // older: ignored
+    expect((loadSnapshot()!.snapshot as any).tables.progress.find((r: any) => r.conceptId === 'c1.a').state.rung).toBe(2)
+    expect(snapshotMeta().savedBy).toBe('laptop')
+  })
+  it('a patch from a device that was behind leaves the author blank so everyone pulls and merges', () => {
+    fresh()
+    saveSnapshot(withDev(1, 'laptop'))
+    saveSnapshot(withDev(2, 'tablet'))
+    patchSnapshot({ device: 'laptop', base: 'stale', progress: [{ conceptId: 'c1.z', state: {}, updatedAt: 5 }] })
+    expect(snapshotMeta().savedBy).toBeUndefined()
+  })
+  it('rejects oversize patches and cannot patch an encrypted copy', () => {
+    fresh()
+    saveSnapshot(withDev(1, 'laptop'))
+    expect(() => patchSnapshot({ device: 'a', pad: 'x'.repeat(70_000) })).toThrow(/too large/)
+    saveSnapshot({ app: 'learnos', v: 1, kdf: 'PBKDF2-SHA256', iter: 1, salt: 's', rsalt: 'r', iv: 'i', ct: 'c', wrap: { iv: 'i', ct: 'c' }, rwrap: { iv: 'i', ct: 'c' } })
+    expect(() => patchSnapshot({ device: 'a', progress: [] })).toThrow(/protected/)
+  })
+})
+
+describe('tombstones in the saved copy', () => {
+  const withT = (t: unknown) => ({ ...snap(1), allowPlain: true, tables: { courses: [], tombstones: t } })
+  it('stores valid ones, rejects malformed, caps and ages them, accepts old snapshots', () => {
+    const now = Date.now()
+    expect(() => saveSnapshot(withT([{ kind: 'course', id: 'c', deletedAt: 'x' }]))).toThrow(/damaged/)
+    expect(() => saveSnapshot(withT({ id: 'c' }))).toThrow(/damaged/)
+    expect(() => saveSnapshot(withT([{ kind: 'pack', id: 'c', deletedAt: now }]))).toThrow(/damaged/)
+    saveSnapshot(withT([...Array.from({ length: 5100 }, (_, i) => ({ kind: 'course', id: `k${i}`, deletedAt: now - i })), { kind: 'course', id: 'old', deletedAt: now - 400 * 24 * 3600_000 }]))
+    const t = (loadSnapshot()!.snapshot as any).tables.tombstones
+    expect(t.length).toBe(5000); expect(t.some((x: any) => x.id === 'old')).toBe(false)
+    expect(() => saveSnapshot({ ...snap(2), allowPlain: true })).not.toThrow()
+  })
+})
+
+describe('patchSnapshot with tombstones', () => {
+  it('a deleted project stays deleted; progress of a deleted course is not brought back', () => {
+    const now = Date.now()
+    saveSnapshot({ app: 'learnos', schema: 2, exportedAt: '', allowPlain: true, local: {}, tables: { projects: [{ id: 'p', courseId: 'c', updatedAt: now - 5000 }], progress: [{ conceptId: 'c.1', courseId: 'c', state: {}, updatedAt: now - 5000 }], courses: [] } })
+    patchSnapshot({ tombstones: [{ kind: 'project', id: 'p', deletedAt: now - 1000 }, { kind: 'bad' }] })
+    let t = (loadSnapshot()!.snapshot as any).tables
+    expect(t.projects).toEqual([]); expect(t.tombstones.length).toBe(1)
+    patchSnapshot({ tombstones: [{ kind: 'course', id: 'c', deletedAt: now - 1000 }] })
+    patchSnapshot({ progress: [{ conceptId: 'c.2', courseId: 'c', state: {}, updatedAt: now - 3000 }] })
+    t = (loadSnapshot()!.snapshot as any).tables
+    expect(t.progress).toEqual([]); expect(t.tombstones.length).toBe(2)
   })
 })

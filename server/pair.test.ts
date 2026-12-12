@@ -80,6 +80,54 @@ describe('tablet and guest pairing', () => {
   it('makes different owner and guest codes of six digits', () => { const p = createPairing(); expect(p.code).toMatch(/^\d{6}$/); expect(p.guestCode).toMatch(/^\d{6}$/); expect(p.guestCode).not.toBe(p.code) })
 })
 
+describe('pairing across restarts, per-address lockout and address binding', () => {
+  const tdir = fs.mkdtempSync(path.join(dir, 'tok-'))
+  const pairOn = async (p: ReturnType<typeof createPairing>, ip: string, code = '123456') => { const r = ask(p, { ip, method: 'POST', url: '/pair', body: `code=${code}` }); await r.done; return r }
+  it('keeps paired devices after a restart, stores only hashes, with owner-only file mode', async () => {
+    const file = path.join(tdir, 'pairing-tokens.json')
+    const a = createPairing({ code: '123456', tokenFile: file })
+    const r = await pairOn(a, '192.168.1.20')
+    const tok = cookieVal(r.headers, 'learnos_pair')!.split('=')[1]
+    expect(fs.readFileSync(file, 'utf8')).not.toContain(tok)
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    const b = createPairing({ code: '999999', tokenFile: file }) // a new start, new codes
+    expect(b.paired()).toBe(1)
+    expect(ask(b, { ip: '192.168.1.20', cookie: `learnos_pair=${tok}` }).pass).toBe(true)
+  })
+  it('forgets a device after 30 days', async () => {
+    const file = path.join(tdir, 'exp.json')
+    let t = 1_000_000
+    const a = createPairing({ code: '123456', tokenFile: file, now: () => t })
+    const tok = cookieVal((await pairOn(a, '192.168.1.20')).headers, 'learnos_pair')!.split('=')[1]
+    t += 29 * 24 * 3600_000
+    expect(ask(a, { ip: '192.168.1.20', cookie: `learnos_pair=${tok}` }).pass).toBe(true)
+    t += 2 * 24 * 3600_000
+    expect(ask(a, { ip: '192.168.1.20', cookie: `learnos_pair=${tok}` }).pass).toBe(false)
+    expect(createPairing({ code: '1', tokenFile: file, now: () => t }).paired()).toBe(0)
+  })
+  it('refuses a token used from another address', async () => {
+    const p = createPairing({ code: '123456' })
+    const tok = cookieVal((await pairOn(p, '192.168.1.20')).headers, 'learnos_pair')!.split('=')[1]
+    expect(ask(p, { ip: '192.168.1.20', cookie: `learnos_pair=${tok}` }).pass).toBe(true)
+    expect(ask(p, { ip: '192.168.1.99', cookie: `learnos_pair=${tok}` }).pass).toBe(false)
+  })
+  it('locks only the address that guessed wrong, not the owner on another address', async () => {
+    const p = createPairing({ code: '123456' })
+    for (let i = 0; i < 5; i++) await pairOn(p, '192.168.1.66', '000000')
+    expect((await pairOn(p, '192.168.1.66')).status).toBe(429)
+    expect((await pairOn(p, '192.168.1.20')).status).toBe(303)
+  })
+  it('pauses everyone briefly when many addresses fail together', async () => {
+    let t = 5000
+    const p = createPairing({ code: '123456', now: () => t })
+    for (let i = 0; i < 30; i++) await pairOn(p, `192.168.2.${i + 1}`, '000000')
+    expect((await pairOn(p, '192.168.1.21', '000000')).status).toBe(429) // more guessing is paused for everyone
+    expect((await pairOn(p, '192.168.1.20')).status).toBe(303) // but the right code from an address that is not locked still works
+    t += 61_000
+    expect((await pairOn(p, '192.168.1.20')).status).toBe(303)
+  })
+})
+
 describe('LAN addresses and origins', () => {
   it('knows loopback and private ranges', () => {
     expect(isLoopback('127.0.0.1') && isLoopback('::1')).toBe(true); expect(isLoopback('192.168.1.2')).toBe(false)

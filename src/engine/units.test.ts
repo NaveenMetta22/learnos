@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkUnits, dimOf } from './units.ts'
+import { checkUnits, convert, dimOf } from './units.ts'
 
 describe('unit check', () => {
   it('multiplies and divides dimensions', () => {
@@ -37,5 +37,14 @@ describe('numbers, scale, denominators', () => {
     expect(dimOf('J/kg K')).toEqual(dimOf('J/(kg*K)'))
     expect(dimOf('J/kg·K')).toEqual(dimOf('J/(kg*K)'))
     expect(dimOf('J/kg*K')).not.toEqual(dimOf('J/(kg*K)'))
+  })
+})
+
+describe('units hardening', () => {
+  it('inherited object members are not units', () => {
+    for (const u of ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']) {
+      expect(dimOf(u), u).toBeNull()
+      expect(convert(1, `5 ${u}`, 'm')).toBeNull()
+    }
   })
 })

@@ -17,7 +17,6 @@ export const ROSTER: Part[] = [
   { name: 'History agent', kind: 'agent', job: 'Builds a past-to-present timeline from the article, every date checked against it', status: 'built', where: 'server: story' },
   { name: 'Citation agent', kind: 'agent', job: 'Verifies a DOI in Crossref, finds who cites it, writes BibTeX', status: 'built', where: 'server/agents/citation' },
   { name: 'Web reader agent', kind: 'agent', job: 'Reads any public web page (https, public hosts only), obeying robots.txt; a quality check flags junk', status: 'built', where: 'server/agents/webreader' },
-  { name: 'Trace writer', kind: 'agent', job: 'Follows an everyday thing from raw material to your hand, with the jobs behind each step', status: 'built', where: 'server: trace' },
   { name: 'Course comparer', kind: 'agent', job: 'Compares your course with another outline, finds the gaps and where they fit', status: 'built', where: 'server: compare' },
   { name: 'Source explainer', kind: 'agent', job: 'Restates a paper abstract in plain words', status: 'built', where: 'server: gloss' },
   // agents still to build

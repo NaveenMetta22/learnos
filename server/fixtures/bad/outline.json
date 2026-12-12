@@ -1,0 +1,17 @@
+[
+  { "id": "o-dup-ids", "expect": "ok", "why": "Two concepts share one id: later references become ambiguous.", "set": { "concepts.1.id": "c1" } },
+  { "id": "o-self-prereq", "why": "A concept lists itself as its own prerequisite: it could never unlock.", "set": { "concepts.2.prereqs": ["c3"] } },
+  { "id": "o-cycle", "why": "c1 needs c3 and c3 needs c1: a lock cycle.", "set": { "concepts.0.prereqs": ["c3"] } },
+  { "id": "o-ghost-prereq", "why": "A prerequisite id that no concept has.", "set": { "concepts.3.prereqs": ["c99"] } },
+  { "id": "o-prereq-string", "why": "prereqs is a string, not an array.", "set": { "concepts.2.prereqs": "c2" } },
+  { "id": "o-null-concept", "why": "A null entry inside the concepts array.", "set": { "concepts.2": null } },
+  { "id": "o-missing-id", "why": "A concept without an id.", "del": ["concepts.4.id"] },
+  { "id": "o-numeric-id", "why": "Ids are numbers, not strings.", "set": { "concepts.0.id": 1, "concepts.1.id": 2, "concepts.1.prereqs": [1] } },
+  { "id": "o-empty-title", "why": "Blank concept titles.", "set": { "concepts.0.title": "", "concepts.1.title": "   " } },
+  { "id": "o-huge-title", "expect": "ok", "why": "A 50,000-character title.", "set": { "concepts.0.title": "@@LONG50000" } },
+  { "id": "o-html-title", "why": "Script and event-handler markup in titles.", "set": { "concepts.0.title": "<script>alert(1)</script>Basics", "concepts.1.oneLine": "<img src=x onerror=alert(1)>", "title": "<iframe src=javascript:alert(1)></iframe>" } },
+  { "id": "o-control-chars", "expect": "ok", "why": "NUL and bidi-override characters inside text.", "set": { "concepts.0.title": "Ba\u0000sics ‮evil" } },
+  { "id": "o-concepts-object", "why": "concepts is an object keyed by id instead of an array.", "setRoot": { "concepts": { "c1": { "title": "x" } } } },
+  { "id": "o-only-intent", "why": "Reply has intent and title but no concepts key at all.", "del": ["concepts"] },
+  { "id": "o-forged-cleared", "expect": "ok", "why": "The model invents app-owned fields (cleared, keyId, passed).", "set": { "concepts.0.cleared": true, "concepts.0.keyId": "forged", "concepts.0.passed": true } }
+]

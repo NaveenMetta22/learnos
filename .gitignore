@@ -51,3 +51,11 @@ docs/SHIP-PLAN.md
 docs/SHIP-CHECKLIST.md
 docs/RELEVANCE.md
 docs/GOLDEN.md
+.impeccable/
+
+# two-developer coordination file (private)
+docs/WORKLOG.md
+
+# Playwright
+playwright-report/
+test-results/

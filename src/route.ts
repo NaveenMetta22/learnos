@@ -1,6 +1,6 @@
 // Pure helpers: what a URL or a saved view points at, and whether it still exists.
 export type Target =
-  | { name: 'home' } | { name: 'trace' }
+  | { name: 'home' }
   | { name: 'field'; field: string } | { name: 'course'; courseId: string } | { name: 'book'; courseId: string }
   | { name: 'card'; courseId: string; conceptId: string }
 type Shape = { id: string; concepts: { id: string }[]; field?: string; subject: string }
@@ -17,7 +17,7 @@ export const pageNotFound = (pathname: string, hash: string): boolean => unknown
 export type Resolved = { ok: true } | { ok: false; courseId?: string }
 /** Does the view still point at something that exists? When the course exists but the lesson does not, courseId says which course to offer. */
 export function resolveView(view: Target, courses: Shape[]): Resolved {
-  if (view.name === 'home' || view.name === 'trace') return { ok: true }
+  if (view.name === 'home') return { ok: true }
   if (view.name === 'field') return courses.some((c) => (c.field || c.subject) === view.field) ? { ok: true } : { ok: false }
   const c = courses.find((x) => x.id === view.courseId)
   if (!c) return { ok: false }
@@ -25,10 +25,11 @@ export function resolveView(view: Target, courses: Shape[]): Resolved {
   return { ok: true }
 }
 
-type Entry = { courseId: string; conceptId?: string; field?: string }
+type Entry = { courseId: string; conceptId?: string; field?: string; view?: 'home' | 'book' | 'mixed'; tab?: string; settings?: boolean }
 /** The view to reopen on load, or null when the last entry is stale (the caller drops it and shows Home). */
 export function resumeTarget(r0: Entry | undefined, courses: Shape[]): Target | null {
   if (!r0) return null
-  const t: Target = r0.field ? { name: 'field', field: r0.field } : r0.conceptId ? { name: 'card', courseId: r0.courseId, conceptId: r0.conceptId } : { name: 'course', courseId: r0.courseId }
+  if (r0.view === 'home' || r0.view === 'mixed') return { name: 'home' } // Home is a real saved place; a mixed-review round is not kept, so it reopens on Home
+  const t: Target = r0.view === 'book' ? { name: 'book', courseId: r0.courseId } : r0.field ? { name: 'field', field: r0.field } : r0.conceptId ? { name: 'card', courseId: r0.courseId, conceptId: r0.conceptId } : { name: 'course', courseId: r0.courseId }
   return resolveView(t, courses).ok ? t : null
 }

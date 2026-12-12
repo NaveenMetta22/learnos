@@ -1,17 +1,32 @@
+import { cleanWorkedSteps } from './engine/workedcarry.ts'
 import { checkUnits } from './engine/units.ts'
-import { calcMatches, evalWith, validRanges, drawVars } from './engine/calc.ts'
+import { calcMatches, drillSlots, evalWith, validRanges, drawVars } from './engine/calc.ts'
+import { cleanFigure } from './engine/figure.ts'
 import { cleanNumerical } from './engine/numerical.ts'
-import { cleanLatex } from './engine/latex.ts'
+import { cleanLatex, plainMath } from './engine/latex.ts'
+import { consistent } from './engine/texcalc.ts'
+import { drillIsOwn } from './engine/drillown.ts'
 import { parseExplainBack, clipWords, type ExplainBack } from './engine/explainback.ts'
 import type { VarRange } from './engine/calc.ts'
 import type { Profile } from './engine/profile.ts'
 import { validTag } from './engine/errortags.ts'
-import { LINK_KINDS, type ConceptLink } from './types.ts'
-import type { Story, Course, Idea, ProjectKind, Sources, ConceptPack, Intent, Item, ItemKind, Outline, OutlineConcept, Rung, Stage, Practical, Diag, Depth } from './types.ts'
+import { LINK_KINDS, type ConceptLink, type EarlierLink } from './types.ts'
+import { loadLearned } from './profile.ts'
+import { courseIdOf } from './db.ts'
+import type { LearnedTarget } from './engine/learned.ts'
+import type { Story, Course, Idea, ProjectKind, Sources, ConceptPack, Intent, Item, ItemKind, Outline, OutlineConcept, Rung, Stage, Practical, Diag, Depth, Ask } from './types.ts'
+import type { Syllabus as WireSyllabus } from './engine/intake.ts'
+import { toStored } from './engine/syllabusmap.ts'
 import { sanitizeItem } from './engine/leak.ts'
-import { gradeMcq, gradeNumber } from './engine/grade.ts'
-import { missingTopics, splitTopics } from './engine/topics.ts'
+import { validMethod } from './engine/methods.ts'
+import type { Taught } from './engine/taught.ts'
+import { gradeMcq, gradeNumber, isUndone, WORK_IT_OUT } from './engine/grade.ts'
 import { HOSTED, apiHeaders, hostedKeys } from './keys.ts'
+import { cleanCites, cleanSources } from './engine/sourceclean.ts'
+import { groundedOf } from './engine/grounding.ts'
+import { localExtractsFor } from './engine/localextracts.ts'
+import { splitParts } from './engine/cites.ts'
+import type { PartCite, Source, Worked } from './types.ts'
 
 export class ApiError extends Error {
   code: string
@@ -25,6 +40,7 @@ export const OFFLINE_MSG = 'You are offline. Saved lessons still open; new lesso
 
 export const UNREACHABLE_MSG = "Can't reach the learnos server. Is it still running? Start it with npm start."
 export const UNREACHABLE_EVENT = 'learnos:unreachable'
+export const OPEN_CONCEPT_EVENT = 'learnos:open-concept' // detail: { courseId, conceptId }
 export const announceUnreachable = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event(UNREACHABLE_EVENT)) }
 
 async function post<T>(name: string, body: unknown): Promise<T> {
@@ -62,6 +78,8 @@ export const saveKey = async (key: string, provider: 'gemini' | 'openrouter', mo
 
 // ---- defensive coercion: the model's JSON is untrusted and must never crash the UI ----
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : d)
+const T = 12000 // safety cap per teaching text field; real lessons are never cut
+const tx = (v: unknown) => str(v).slice(0, T)
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => str(x)).filter(Boolean) : typeof v === 'string' && v ? [v] : [])
 
 const STAGES: Stage[] = ['primary', 'middle', 'high', 'undergrad', 'postgrad', 'professional']
@@ -71,20 +89,50 @@ export function normalizeStage(v: unknown): Stage | null {
   return STAGES.find((x) => s === x) ?? null
 }
 
-export async function getOutline(query: string, depth?: string, material?: string): Promise<Outline> {
-  const o = await post<any>('outline', { query, depth: depth || 'auto', ...(material ? { material } : {}) })
+// Notes from earlier courses, sent only when there are some and the switch is on; the key is omitted otherwise.
+const learnedBody = async (t: LearnedTarget) => { const learned = await loadLearned(t); return learned.length ? { learned } : {} }
+const ctl = (s: string, n: number) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim().slice(0, n)
+// Links to earlier courses: shape-checked, control characters stripped, at most 2.
+export function cleanEarlier(v: unknown): EarlierLink[] {
+  return (Array.isArray(v) ? v : []).map((l: any): EarlierLink | null => {
+    const course = ctl(str(l?.course), 200), concept = ctl(str(l?.concept), 200), result = ctl(str(l?.result), 1000)
+    if (!course || !concept || !result) return null
+    return { course, concept, result, extends: ctl(str(l?.extends), 1000), assumes: strs(l?.assumes).slice(0, 4).map((a) => ctl(a, 600)).filter(Boolean) }
+  }).filter((l): l is EarlierLink => !!l).slice(0, 2)
+}
+
+// Questions from the server, checked again here: short text, at most 3, ids that are safe to use as keys.
+export function cleanAsks(v: unknown, step: Ask['step'] = 'outline'): Ask[] {
+  const out: Ask[] = []
+  for (const a of Array.isArray(v) ? v.slice(0, 6) : []) {
+    const id = typeof a?.id === 'string' && /^[a-z0-9-]{1,40}$/.test(a.id) ? a.id : ''
+    const ask = ctl(str(a?.ask), 140)
+    if (!id || !ask || out.length >= 3 || out.some((x) => x.id === id)) continue
+    const options = strs(a?.options).slice(0, 4).map((x) => ctl(x, 60)).filter(Boolean)
+    out.push({ id, ask, why: ctl(str(a?.why), 120), ...(options.length ? { options } : {}), freeText: !options.length, step: a?.step === 'lesson' || a?.step === 'syllabus' ? a.step : step, source: a?.source === 'code' ? 'code' : 'model', blocking: a?.blocking === true, ...(typeof a?.conceptId === 'string' && a.conceptId ? { conceptId: a.conceptId.slice(0, 120) } : {}) })
+  }
+  return out
+}
+export interface OutlineOpts { courseId?: string; syllabus?: WireSyllabus; answers?: Record<string, string>; confirmed?: string[] }
+export async function getOutline(query: string, depth?: string, material?: string, previous?: { id: string; title: string; status?: string }[], opts?: OutlineOpts): Promise<Outline> {
+  const prev = previous?.slice(0, 64).map((p) => ({ id: p.id, title: p.title.slice(0, 200), status: p.status }))
+  const sent = new Set(prev?.map((p) => p.id))
+  const hasAnswers = !!opts?.answers && Object.keys(opts.answers).length > 0
+  const o = await post<any>('outline', { query, depth: depth || 'auto', ...(material ? { material } : {}), ...(prev ? { previous: prev } : {}), ...(opts?.syllabus ? { syllabus: opts.syllabus } : {}), ...(hasAnswers ? { answers: opts!.answers } : {}), ...(await learnedBody({ query })) })
   if (o?.ok === false) {
-    return { ok: false, clarify: str(o.clarify) || null, options: strs(o.options).slice(0, 3), intent: o.intent, title: '', concepts: [] }
+    const asks = cleanAsks(o.asks)
+    return { ok: false, clarify: str(o.clarify) || null, options: strs(o.options).slice(0, 3), intent: o.intent, title: '', concepts: [], ...(asks.length ? { asks } : {}) }
   }
   if (!Array.isArray(o?.concepts) || o.concepts.length === 0 || !o.intent) throw new ApiError('BAD_SHAPE', 'The plan came back incomplete. Try rephrasing.')
   // concept ids are scoped to this course so progress never leaks between topics
-  const courseId = Date.now().toString(36)
+  const courseId = opts?.courseId ?? Date.now().toString(36)
+  const used = new Set<string>()
   const level = str(o.intent.level, 'general')
   const stage = normalizeStage(o.intent.stage)
   if (!stage) return { ok: false, clarify: 'Tell me your level, for example a class, a year, or beginner.', options: [], intent: o.intent, title: '', concepts: [] }
   const concepts: OutlineConcept[] = o.concepts
     .filter((c: any) => c && str(c.title))
-    .slice(0, 48)
+    .slice(0, 64)
     .map((c: any, i: number) => ({
       id: `${courseId}.${str(c.id, `c${i + 1}`).replace(/[^A-Za-z0-9_-]/g, '')}`,
       title: str(c.title),
@@ -92,16 +140,30 @@ export async function getOutline(query: string, depth?: string, material?: strin
       term: str(c.term).slice(0, 80) || undefined,
       prereqs: strs(c.prereqs).map((p) => `${courseId}.${p.replace(/[^A-Za-z0-9_-]/g, '')}`),
       links: cleanLinks(c.links, courseId),
+      ...(typeof c.linked === 'string' && ctl(c.linked, 300) ? { linked: ctl(c.linked, 300) } : {}),
+      ...(typeof c.motive?.from === 'string' && ctl(str(c.motive.limit), 160) ? { motive: { from: `${courseId}.${c.motive.from.replace(/[^A-Za-z0-9_-]/g, '')}`, limit: ctl(str(c.motive.limit), 160) } } : {}),
+      ...(() => { const w = typeof c.was === 'string' ? ctl(c.was, 60) : ''; if (!w || !sent.has(w) || used.has(w)) return {}; used.add(w); return { was: w } })(),
+      ...(c.extra === true ? { extra: true as const } : {}),
+      ...(opts?.syllabus && strs(c.outcomes).length ? { outcomes: strs(c.outcomes).filter((x) => opts.syllabus!.outcomes.some((y) => y.id === x)).slice(0, 12) } : {}),
+      ...(opts?.syllabus && c.prep === true ? { prep: true as const } : {}),
+      ...(str(c.stage).trim() ? { stage: str(c.stage).trim().slice(0, 60) } : {}),
+      ...(['curve', 'waveform', 'schematic'].includes(c.visual) ? { visual: c.visual as 'curve' | 'waveform' | 'schematic' } : {}),
     }))
   const have = new Set(concepts.map((c) => c.id))
   for (const c of concepts) { c.links = (c.links ?? []).filter((l) => have.has(l.to) && l.to !== c.id).slice(0, 2); if (!c.links.length) delete c.links }
   if (concepts.length === 0) throw new ApiError('BAD_SHAPE', 'The plan had no usable concepts. Try rephrasing.')
-  // The learner listed topics: whatever the plan skipped is added in code, so no listed topic is ever lost to the model.
-  if (material) missingTopics(concepts.map((c) => c.title), splitTopics(material)).slice(0, 40).forEach((t, i) => concepts.push({ id: `${courseId}.l${i}`, title: t, oneLine: 'From your list', prereqs: [] }))
+  // The learner's own topics are filed inside their modules by the server (server/outline.ts); nothing is appended here.
+  const syl = opts?.syllabus && o.syllabus ? toStored(opts.syllabus, concepts, opts.confirmed) : undefined
+  const asks = cleanAsks(o.asks)
+  const assumed = (Array.isArray(o.assumed) ? o.assumed : []).slice(0, 12).filter((x: any) => typeof x?.id === 'string' && ctl(str(x?.choice), 200)).map((x: any) => ({ id: x.id.slice(0, 40), choice: ctl(str(x.choice), 200) }))
   return {
     ok: true,
     clarify: null,
     options: [],
+    ...(syl ? { syllabus: syl } : {}),
+    ...(syl && typeof o.examDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.examDate) ? { examDate: o.examDate } : {}),
+    ...(asks.length ? { asks } : {}),
+    ...(assumed.length ? { assumed } : {}),
     title: str(o.title, str(o.intent.topic, 'Your course')),
     intent: {
       level,
@@ -125,9 +187,8 @@ function cleanDrill(d: any): Practical['drill'] {
   const vars: Record<string, VarRange> = {}
   for (const [k, v] of Object.entries(d.vars && typeof d.vars === 'object' ? d.vars : {}).slice(0, 4)) vars[k] = { min: Number((v as any)?.min), max: Number((v as any)?.max), step: Number((v as any)?.step) }
   if (!question || !expr || !validRanges(vars)) return undefined
-  const used = [...question.matchAll(/\{([a-z])\}/g)].map((m) => m[1])
+  const used = drillSlots(question)
   if (used.length === 0 || !used.every((u) => u in vars) || !Object.keys(vars).every((k) => used.includes(k) && expr.includes(k))) return undefined
-  if (question.replace(/\{[a-z]\}/g, '').includes('{')) return undefined
   for (let i = 0; i < 5; i++) { const r = evalWith(expr, drawVars(vars)); if (r === null || Math.abs(r) > 1e9) return undefined }
   const unit = str(d.unit).slice(0, 30)
   const units: Record<string, string> = {}
@@ -137,30 +198,43 @@ function cleanDrill(d: any): Practical['drill'] {
   return { question, expr, vars, unit, units, unitCheck }
 }
 
-const list = (v: unknown, n: number) => strs(v).slice(0, n).map((x) => x.slice(0, 240))
+const list = (v: unknown, n: number) => strs(v).slice(0, n).map((x) => x.slice(0, T))
 
 // The worked example survives only if its arithmetic is right (checked in code, not trusted).
 function cleanPractical(p: any): Practical | undefined {
-  if (!p || typeof p !== 'object' || !str(p.formula)) return undefined
+  if (!p || typeof p !== 'object') return undefined
+  // Display formulas may be long (aligned steps). If LaTeX is still rejected, the practical stays with a plain-text formula line.
+  const latex = cleanLatex(p.latex, 1500), formula = str(p.formula) || plainMath(latex || (typeof p.latex === 'string' ? p.latex.replace(/^\s*\$+|\$+\s*$/g, '') : ''))
+  if (!formula) return undefined
   const ex = p.example
   const answer = Number(ex?.answer)
   const example = ex && str(ex.problem) && Number.isFinite(answer) && calcMatches(str(ex.calc), answer)
-    ? { problem: str(ex.problem), steps: strs(ex.steps).slice(0, 8), answer, unit: str(ex.unit), calc: str(ex.calc) }
+    ? { problem: tx(ex.problem), steps: strs(ex.steps).slice(0, 40).map((x) => x.slice(0, T)), answer, unit: str(ex.unit), calc: str(ex.calc) }
     : undefined
+  const drill0 = cleanDrill(p.drill)
+  const drill = drill0 && drillIsOwn(drill0, { formula, latex, symbols: Array.isArray(p.symbols) ? p.symbols.map((x: any) => ({ sym: str(x?.sym) })) : [] }) ? drill0 : undefined // a trivial drill that is not the lesson's own formula is dropped: the playground falls back as with no drill
   return {
-    formula: str(p.formula).slice(0, 160),
-    ...(cleanLatex(p.latex) ? { latex: cleanLatex(p.latex) } : {}),
-    symbols: (Array.isArray(p.symbols) ? p.symbols : []).slice(0, 12).map((x: any) => ({ sym: str(x?.sym).slice(0, 20), meaning: str(x?.meaning).slice(0, 120), unit: str(x?.unit).slice(0, 30) })).filter((x: any) => x.sym && x.meaning),
-    why: str(p.why).slice(0, 500),
-    derivation: strs(p.derivation).slice(0, 10),
-    factors: (Array.isArray(p.factors) ? p.factors : []).slice(0, 5).map((x: any) => ({ name: str(x?.name).slice(0, 80), effect: str(x?.effect).slice(0, 200) })).filter((x: any) => x.name && x.effect),
+    formula: formula.slice(0, latex ? 160 : 400),
+    ...(latex ? { latex } : {}),
+    symbols: (Array.isArray(p.symbols) ? p.symbols : []).slice(0, 12).map((x: any) => ({ sym: str(x?.sym).slice(0, 20), meaning: str(x?.meaning).slice(0, 1000), unit: str(x?.unit).slice(0, 30) })).filter((x: any) => x.sym && x.meaning),
+    why: tx(p.why),
+    derivation: strs(p.derivation).slice(0, 40).map((x) => x.slice(0, T)),
+    factors: (Array.isArray(p.factors) ? p.factors : []).slice(0, 20).map((x: any) => ({ name: str(x?.name).slice(0, 300), effect: str(x?.effect).slice(0, T) })).filter((x: any) => x.name && x.effect),
     example,
-    drill: cleanDrill(p.drill),
-    ...(list(p.assumptions, 5).length ? { assumptions: list(p.assumptions, 5) } : {}),
-    ...(list(p.limits, 4).length ? { limits: list(p.limits, 4) } : {}),
-    ...(list(p.consider, 6).length ? { consider: list(p.consider, 6) } : {}),
+    drill: drill && latex && consistent(latex, drill.expr, drill.vars) === 'disagree' ? undefined : drill, // LaTeX is the truth: a drill that disagrees is dropped, the lesson stays
+    ...(list(p.assumptions, 20).length ? { assumptions: list(p.assumptions, 20) } : {}),
+    ...(list(p.limits, 20).length ? { limits: list(p.limits, 20) } : {}),
+    ...(list(p.consider, 20).length ? { consider: list(p.consider, 20) } : {}),
     ...(cleanNumerical(p.numerical) ? { numerical: cleanNumerical(p.numerical) } : {}),
   }
+}
+
+// figure + read pass through (validated); optionWhy is server-only and never kept.
+function itemExtras(raw: any): { figure?: Item['figure']; read?: Item['read'] } {
+  const figure = cleanFigure(raw.figure)
+  const rd = raw.read, curve = Number(rd?.curve), x = Number(rd?.x)
+  const read = rd && typeof rd === 'object' && Number.isInteger(curve) && curve >= 0 && Number.isFinite(x) ? { curve, x } : null
+  return { ...(figure ? { figure } : {}), ...(read ? { read } : {}) }
 }
 
 function cleanItem(raw: any, id: string): Item | null {
@@ -170,14 +244,14 @@ function cleanItem(raw: any, id: string): Item | null {
     const kr = str(raw.kind).toLowerCase(), prompt = str(raw.prompt), type = str(raw.type)
     const options = strs(raw.options)
     if (!prompt || !['mcq', 'number', 'text'].includes(type) || (type === 'mcq' && options.length < 2)) return null
-    return { id, keyId: raw.keyId, kind: kr === 'transfer' ? 'transfer' : kr === 'why' ? 'why' : 'core', type: type as Item['type'], prompt, ...(type === 'mcq' ? { options } : {}), ...(type === 'number' ? { answerUnit: str(raw.answerUnit) || null } : {}), referenceAnswer: '', hints: strs(raw.hints).slice(0, 3), afterwards: '' }
+    return { id, keyId: raw.keyId, kind: kr === 'transfer' ? 'transfer' : kr === 'why' ? 'why' : 'core', type: type as Item['type'], prompt, ...(type === 'mcq' ? { options } : {}), ...(type === 'number' ? { answerUnit: str(raw.answerUnit) || null } : {}), ...itemExtras(raw), referenceAnswer: '', hints: strs(raw.hints).slice(0, 10).map((x) => x.slice(0, T)), afterwards: '' }
   }
   const kindRaw = str(raw.kind).toLowerCase()
   const kind: ItemKind = kindRaw === 'transfer' ? 'transfer' : kindRaw === 'why' || kindRaw === 'explain' ? 'why' : 'core'
   const typeRaw = str(raw.type).toLowerCase()
   const prompt = str(raw.prompt)
   if (!prompt) return null
-  const base = { id, kind, prompt, referenceAnswer: str(raw.referenceAnswer), hints: strs(raw.hints).slice(0, 3), afterwards: str(raw.afterwards) }
+  const base = { ...itemExtras(raw), id, kind, prompt, referenceAnswer: str(raw.referenceAnswer), hints: strs(raw.hints).slice(0, 10).map((x) => x.slice(0, T)), afterwards: tx(raw.afterwards) }
   if (typeRaw === 'mcq') {
     const options = strs(raw.options)
     const ci = Number(raw.correctIndex)
@@ -195,19 +269,46 @@ function cleanItem(raw: any, id: string): Item | null {
 
 export interface Weak { focus: string[]; wrong: { prompt: string; learnerAnswer: string }[] }
 export interface Attempt { itemId: string; prompt: string; learnerAnswer: string; correct: boolean; hints: number }
-export async function getConcept(intent: Intent, title: string, concept: OutlineConcept, earlier: OutlineConcept[], rungs: number[], alreadyAsked: string[] = [], itemCount?: number, weak?: Weak, profile?: Profile, depth?: Depth): Promise<ConceptPack> {
+export interface Reteach { avoidMethods: string[]; beliefs: string[]; wrong: string[] }
+// What was already taught on this concept (from the stored record), sent so a new explanation takes a new route.
+export interface TeachCtx { usedMethods: string[]; alreadyShown: string[]; beliefs: string[] }
+const ctxBody = (t?: TeachCtx) => (t ? { usedMethods: t.usedMethods.slice(0, 8), alreadyShown: t.alreadyShown.slice(0, 6).map((x) => x.slice(0, 600)), beliefs: t.beliefs.slice(0, 3) } : {})
+// Fully worked solutions (the teaching of HOW to answer). Steps keep their numbers only when code recomputes them.
+function cleanWorkedList(raw: unknown): { worked?: Worked[] } {
+  const list = (Array.isArray(raw) ? raw : []).slice(0, 4).map((w: any): Worked | null => {
+    if (!w || typeof w !== 'object') return null
+    const steps = cleanWorkedSteps(w.steps)
+    if (!steps.length) return null
+    const fig = w.figure ? rungFigures({ figure: w.figure }).figure : undefined
+    return { problem: tx(w.problem), steps, answer: str(w.answer), writeAs: str(w.writeAs), ...(fig ? { figure: fig } : {}), ...(str(w.unit) ? { unit: str(w.unit) } : {}), ...(str(w.calc) ? { calc: str(w.calc) } : {}) }
+  }).filter((w): w is Worked => !!w)
+  return list.length ? { worked: list } : {}
+}
+function rungFigures(r: any): { figure?: Rung['figure']; figures?: Rung['figures'] } {
+  const figure = cleanFigure(r.figure)
+  const figures = (Array.isArray(r.figures) ? r.figures : []).slice(0, 3).map((f: unknown) => cleanFigure(f)).filter((f: any): f is NonNullable<typeof f> => !!f)
+  return { ...(figure ? { figure } : {}), ...(figures.length ? { figures } : {}) }
+}
+export async function getConcept(intent: Intent, title: string, concept: OutlineConcept, earlier: OutlineConcept[], rungs: number[], alreadyAsked: string[] = [], itemCount?: number, weak?: Weak, profile?: Profile, depth?: Depth, reteach?: Reteach, taught?: Taught, ctx?: { later?: string[]; earlierTerms?: string[]; outcomes?: string[]; answers?: Record<string, string>; localExtracts?: { file: string; page?: number; text: string }[] }): Promise<ConceptPack> {
   const nonce = Date.now().toString(36)
   const p = await post<any>('concept', {
     intent,
     title,
-    concept: { id: concept.id, title: concept.title, oneLine: concept.oneLine, term: concept.term },
+    concept: { id: concept.id, title: concept.title, oneLine: concept.oneLine, term: concept.term, ...(concept.motive?.limit ? { motive: { from: earlier.find((c) => c.id === concept.motive!.from)?.title ?? concept.motive.from, limit: concept.motive.limit } } : {}), ...(concept.visual ? { visual: concept.visual } : {}), ...(ctx?.outcomes?.length ? { outcomes: ctx.outcomes.slice(0, 6).map((x) => x.slice(0, 240)) } : {}) },
+    ...(ctx?.answers && Object.keys(ctx.answers).length ? { answers: ctx.answers } : {}),
+    ...await (async () => { const le = ctx?.localExtracts ?? (alreadyAsked.length ? [] : await localExtractsFor(courseIdOf(concept.id), concept.title).catch(() => [])); return le.length ? { localExtracts: le.slice(0, 2).map((e) => ({ file: e.file.slice(0, 120), ...(e.page ? { page: e.page } : {}), text: e.text.slice(0, 700) })) } : {} })(), // the learner's own file excerpts; the server fences them
     earlier: earlier.map((c) => c.title),
+    ...(ctx?.later?.length ? { later: ctx.later.slice(0, 40) } : {}), // server-only (never sent on to the model): the teach-before-ask check
+    ...(ctx?.earlierTerms?.length ? { earlierTerms: ctx.earlierTerms.slice(0, 40) } : {}),
     rungs,
     alreadyAsked: alreadyAsked.slice(-60),
     ...(weak && (weak.focus.length || weak.wrong.length) ? { weak } : {}),
     ...(itemCount ? { itemCount } : {}),
     ...(depth ? { depth } : {}),
+    ...(reteach ? { reteach } : {}),
+    ...(taught ? { taught } : {}),
     ...(profile ?? {}),
+    ...(alreadyAsked.length ? {} : await learnedBody({ query: concept.title, field: intent.field, currentCourseId: courseIdOf(concept.id) })), // first lesson only
   })
   if (!p || !Array.isArray(p.rungs)) throw new ApiError('BAD_SHAPE', 'The lesson came back empty. Try again.')
   const out: Rung[] = []
@@ -218,25 +319,42 @@ export async function getConcept(intent: Intent, title: string, concept: Outline
       .map((it: unknown, i: number) => cleanItem(it, `${concept.id}.${no}.${nonce}.${i}`))
       .filter((x: Item | null): x is Item => !!x)
       .map((it: Item) => sanitizeItem(it).item)
-    if (items.length === 0 || !str(r.explanation)) continue
-    out.push({ rung: no, label: str(r.label, `Level ${no + 1}`), predict: str(r.predict, 'What do you think is going on here?'), why: str(r.why).slice(0, 220), explanation: str(r.explanation), ...(Array.isArray(r.terms) && r.terms.length ? { terms: r.terms.filter((t: any) => str(t?.term) && str(t?.plain)).slice(0, 6).map((t: any) => ({ term: str(t.term), plain: str(t.plain) })) } : {}), example: str(r.example), items, ...(no >= 3 ? { practical: cleanPractical(r.practical) } : {}) })
+    if (!str(r.explanation)) continue // a rung whose questions were all dropped stays, marked thin, so the teaching is not lost
+    out.push({ rung: no, label: str(r.label, `Level ${no + 1}`), predict: str(r.predict, 'What do you think is going on here?'), ...(str(r.situation) ? { situation: str(r.situation).slice(0, 240) } : {}), why: tx(r.why), explanation: tx(r.explanation), ...(Array.isArray(r.terms) && r.terms.length ? { terms: r.terms.filter((t: any) => str(t?.term) && str(t?.plain)).slice(0, 20).map((t: any) => ({ term: str(t.term).slice(0, 300), plain: tx(t.plain) })) } : {}), example: tx(r.example), ...rungFigures(r), ...(r.thin === true || items.length === 0 ? { thin: true } : {}), items, ...(no >= 3 ? { practical: cleanPractical(r.practical) } : {}), ...cleanWorkedList(r.worked) })
   }
   if (out.length === 0) throw new ApiError('BAD_SHAPE', 'No usable lesson came back. Try again.')
+  const srcs = cleanSources(p.sources)
+  const cites = cleanCites(p.cites, srcs).filter((c) => out.some((r) => c.part.startsWith(`r${r.rung}.`)))
   return {
     id: concept.id,
     title: str(p.title, concept.title),
-    context: str(p.context),
+    context: tx(p.context),
     needsFirst: strs(p.needsFirst),
     buildsOn: strs(p.buildsOn).slice(0, 3).map((x) => x.slice(0, 80)),
+    ...(cleanEarlier(p.links).length ? { links: cleanEarlier(p.links) } : {}),
     rungs: out,
-    misconceptions: (Array.isArray(p.misconceptions) ? p.misconceptions : []).map((m: any) => ({ wrong: str(m?.wrong), fix: str(m?.fix) })),
+    misconceptions: (Array.isArray(p.misconceptions) ? p.misconceptions : []).slice(0, 20).map((m: any) => ({ wrong: tx(m?.wrong), fix: tx(m?.fix) })),
     meetAgain: strs(p.meetAgain).slice(0, 3).map((x) => x.slice(0, 160)),
-    wonder: str(p.wonder),
+    wonder: tx(p.wonder),
     readNext: strs(p.readNext).slice(0, 3),
+    ...(strs(p.assumptions).length ? { assumptions: strs(p.assumptions).slice(0, 5).map((x) => ctl(x, 200)).filter(Boolean) } : {}),
+    ...(cleanAsks(p.asks, 'lesson').length ? { asks: cleanAsks(p.asks, 'lesson').map((a) => ({ ...a, blocking: false, conceptId: concept.id })) } : {}),
     grounding: (Array.isArray(p.grounding) ? p.grounding : []).slice(0, 4).map((g: any) => ({ title: str(g?.title).slice(0, 120), url: str(g?.url).slice(0, 500) })).filter((g: any) => /^https:\/\//i.test(g.url)),
     web: (Array.isArray(p.web) ? p.web : []).slice(0, 3).map((g: any) => ({ title: str(g?.title).slice(0, 120), url: str(g?.url).slice(0, 500), fetched: str(g?.fetched).slice(0, 10) })).filter((g: any) => /^https:\/\//i.test(g.url) && /^\d{4}-\d{2}-\d{2}$/.test(g.fetched)),
     meta: { ...(typeof p.promptVersion === 'string' ? { promptVersion: p.promptVersion.slice(0, 60) } : {}), ...(typeof p.model === 'string' ? { model: p.model.slice(0, 60) } : {}), at: Date.now() },
+    ...(p.grounded && typeof p.grounded === 'object' ? { sources: srcs, cites, grounded: groundedOf({ rungs: out, cites }) } : {}), // written with the finder: old lessons have none of these
   }
+}
+
+// Background step after a lesson shows: tie each teaching part to a real source. Returns null on any failure (the lesson is unchanged).
+export async function matchSources(pack: ConceptPack, i: { intent: Intent; title: string; concept: { title: string; term?: string; oneLine?: string } }): Promise<{ cites: PartCite[]; sources: Source[]; grounded: { parts: number; cited: number } } | null> {
+  const parts = pack.rungs.flatMap((r) => splitParts(r)).filter((x) => x.kind !== 'f').map((x) => ({ part: x.part, text: x.text.slice(0, 1500) })).slice(0, 80)
+  try {
+    const r = await post<any>('match', { parts, sources: pack.sources ?? [], cites: pack.cites ?? [], concept: i.concept, intent: { subject: i.intent.subject, field: i.intent.field, level: i.intent.level }, title: i.title })
+    const sources = cleanSources(r?.sources)
+    const cites = cleanCites(r?.cites, sources)
+    return { cites, sources, grounded: groundedOf({ rungs: pack.rungs, cites }) }
+  } catch { return null }
 }
 
 export const checkText = async (question: string, referenceAnswer: string, learnerAnswer: string) => {
@@ -246,29 +364,30 @@ export const checkText = async (question: string, referenceAnswer: string, learn
 }
 
 // Grades one question. Sealed items are graded on the server; older saved lessons still carry their key and are graded here.
-export async function gradeItem(item: Item, a: { choice?: number | null; answer?: string }): Promise<{ ok: boolean; feedback: string; afterwards: string }> {
+export async function gradeItem(item: Item, a: { choice?: number | null; answer?: string }): Promise<{ ok: boolean; feedback: string; afterwards: string; reference?: string }> {
   if (item.keyId) {
     const r = await post<any>('grade', { keyId: item.keyId, choice: a.choice ?? null, answer: a.answer ?? '' })
-    return { ok: r?.ok === true, feedback: str(r?.feedback), afterwards: str(r?.afterwards) }
+    return { ok: r?.ok === true, feedback: str(r?.feedback), afterwards: str(r?.afterwards), reference: str(r?.reference) }
   }
   if (item.type === 'mcq') return { ok: gradeMcq(item, a.choice ?? -1), feedback: '', afterwards: '' }
-  if (item.type === 'number') return { ok: gradeNumber(item, a.answer ?? ''), feedback: '', afterwards: '' }
+  if (item.type === 'number') { const ok = gradeNumber(item, a.answer ?? ''); return { ok, feedback: !ok && isUndone(a.answer ?? '') ? WORK_IT_OUT : '', afterwards: '' } } // same message as the server grader
   const r = await checkText(item.prompt, item.referenceAnswer, a.answer ?? '')
   return { ok: r.verdict === 'correct', feedback: r.feedback, afterwards: '' }
 }
 
-export const reexplain = async (intent: Intent, concept: string, failed: string, failedStyle: string, learnerSaid: string, alreadyShown: string[] = [], requests = 0, wrong?: { wrongAttempts: Weak['wrong']; lastDiagnosis: string }, openIds: string[] = [], profile?: Profile) => {
-  const r = await post<any>('reexplain', { intent, concept, failed, failedStyle, learnerSaid, alreadyShown: alreadyShown.slice(-6), requests, ...(wrong ?? {}), openIds: openIds.slice(0, 40), ...(profile ?? {}) })
+export const reexplain = async (intent: Intent, concept: string, failed: string, failedStyle: string, learnerSaid: string, alreadyShown: string[] = [], requests = 0, wrong?: { wrongAttempts: Weak['wrong']; lastDiagnosis: string }, openIds: string[] = [], profile?: Profile, teach?: TeachCtx) => {
+  const r = await post<any>('reexplain', { intent, concept, failed, failedStyle, learnerSaid, alreadyShown: alreadyShown.slice(-6), requests, ...(wrong ?? {}), openIds: openIds.slice(0, 40), ...(profile ?? {}), ...ctxBody(teach) })
   const text = str(r?.text)
   if (!text) throw new ApiError('BAD_SHAPE', 'No new explanation came back. Try again.')
-  return { style: str(r?.style, 'another way'), text }
+  return { style: str(r?.style, 'another way'), text, method: validMethod(r?.method) ?? '', beliefs: strs(r?.beliefs).slice(0, 3).map((b) => b.slice(0, 140)), breaks: str(r?.breaks).slice(0, 160) }
 }
 
-export const diagnose = async (intent: Intent, concept: string, rung: number, shown: string[], attempts: Attempt[], openIds: string[], profile?: Profile, guess?: string): Promise<Diag> => {
-  const r = await post<any>('diagnose', { intent, concept, rung, shown: shown.slice(-6), attempts: attempts.slice(-8), openIds: openIds.slice(0, 40), ...(guess?.trim() ? { guess: guess.trim().slice(0, 300) } : {}), ...(profile ?? {}) })
+export const diagnose = async (intent: Intent, concept: string, rung: number, shown: string[], attempts: Attempt[], openIds: string[], profile?: Profile, guess?: string, teach?: TeachCtx): Promise<Diag> => {
+  const r = await post<any>('diagnose', { intent, concept, rung, shown: shown.slice(-6), attempts: attempts.slice(-8), openIds: openIds.slice(0, 40), ...(guess?.trim() ? { guess: guess.trim().slice(0, 300) } : {}), ...(profile ?? {}), ...ctxBody(teach) })
   const pattern = str(r?.pattern)
   if (!pattern) throw new ApiError('BAD_SHAPE', 'No review came back. Try again.')
-  return { pattern, reteach: str(r?.reteach), focus: strs(r?.focus).slice(0, 3), ...(validTag(r?.tag) ? { tag: validTag(r?.tag) } : {}) }
+  const beliefs = strs(r?.beliefs).slice(0, 3).map((b) => b.slice(0, 140)), breaks = str(r?.breaks).slice(0, 160)
+  return { pattern, reteach: str(r?.reteach), focus: strs(r?.focus).slice(0, 3), ...(validTag(r?.tag) ? { tag: validTag(r?.tag) } : {}), ...(beliefs.length ? { beliefs } : {}), ...(breaks ? { breaks } : {}), ...(validMethod(r?.method) ? { method: validMethod(r?.method) } : {}), ...(r?.methodRepeated === true ? { methodRepeated: true } : {}) }
 }
 
 export const getSources = (query: string, depth: string) => post<Sources>('sources', { query, depth })
@@ -373,33 +492,6 @@ export async function getTransfer(course: Course, concepts: { title: string; one
   return { id: item.id, scenario, task, hints, item }
 }
 
-export interface Trace {
-  title: string; question: string
-  contrast: { label: string; detail: string }[]
-  options: { text: string; isTrue: boolean; why: string }[]
-  stages: { label: string; q: string; story: string; jobs: { name: string; does: string; uses: string }[]; learn: string }[]
-  summary: string; checks: Item[]; next: string[]
-}
-export async function getTrace(thing: string, level: string, region: string, place?: string): Promise<Trace | { clarify: string }> {
-  const r: any = await post('trace', { thing, level, region, place })
-  if (r?.ok === false) return { clarify: 'That is hard to trace. Try any everyday thing you can name.' }
-  const c = (v: unknown, n: number) => str(v).replace(/<[^>]*>/g, '').slice(0, n)
-  const stages = (Array.isArray(r?.stages) ? r.stages : []).slice(0, 9).map((s: any) => ({
-    label: c(s?.label, 40), q: c(s?.q, 140), story: c(s?.story, 500), learn: c(s?.learn, 60),
-    jobs: (Array.isArray(s?.jobs) ? s.jobs : []).slice(0, 3).map((j: any) => ({ name: c(j?.name, 60), does: c(j?.does, 220), uses: c(j?.uses, 120) })).filter((j: any) => j.name && j.does),
-  })).filter((s: any) => s.label && s.story)
-  const options = (Array.isArray(r?.options) ? r.options : []).slice(0, 6).map((o: any) => ({ text: c(o?.text, 80), isTrue: o?.true === true, why: c(o?.why, 240) })).filter((o: any) => o.text)
-  if (stages.length < 3 || options.length < 3 || !str(r?.question)) throw new ApiError('BAD_SHAPE', 'The trace came back incomplete. Try again.')
-  const nonce = Date.now().toString(36)
-  return {
-    title: c(r.title, 80) || thing, question: c(r.question, 200),
-    contrast: (Array.isArray(r?.contrast) ? r.contrast : []).slice(0, 2).map((x: any) => ({ label: c(x?.label, 40), detail: c(x?.detail, 120) })).filter((x: any) => x.label),
-    options, stages, summary: c(r?.summary, 600),
-    checks: (Array.isArray(r?.checks) ? r.checks : []).slice(0, 3).map((x: unknown, i: number) => cleanItem(x, `trace.${nonce}.${i}`)).filter((x: Item | null): x is Item => !!x && !!x.keyId),
-    next: strs(r?.next).slice(0, 3).map((x) => x.slice(0, 60)),
-  }
-}
-
 export interface Combined { title: string; idea: string; uses: { field: string; concept: string }[]; boosts: { topic: string; why: string }[]; steps: string[] }
 export async function getCombined(fields: { field: string; concepts: string[] }[], level: string, region: string, place?: string): Promise<Combined[]> {
   const r: any = await post('combine', { fields, level, region, place })
@@ -425,3 +517,8 @@ export async function explainBack(i: { intent: Intent; concept: string; rung: st
   const r = await post<any>('explainback', { intent: i.intent, concept: i.concept, rung: i.rung, lesson: i.lesson.slice(0, 700), text, openIds: i.openIds.slice(0, 40) })
   return parseExplainBack(r, text)
 }
+
+// Course linking: candidate pages (the learner must tick them) and the read of the learner's own description plus the ticked pages.
+export interface Candidate { title: string; url: string; host: string; snippet: string }
+export const findSyllabus = (a: { institution: string; code: string; name: string; level?: string }) => post<{ searched: boolean; candidates: Candidate[] }>('syllabusfind', a)
+export const readSyllabus = (syllabus: WireSyllabus, urls: string[]) => post<{ syllabus: WireSyllabus; pages: { url: string; host: string }[]; read: boolean; level: string }>('syllabusread', { syllabus, urls })

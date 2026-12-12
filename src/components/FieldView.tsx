@@ -2,12 +2,13 @@ import { useMemo } from 'react'
 import type { Course, Evidence } from '../types.ts'
 import { DEFAULT_CONFIG, DEMO_CONFIG, topMastered } from '../engine/depth.ts'
 import Projects from './Projects.tsx'
+import { courseConcepts } from '../courseConcepts.ts'
 
 // A whole field (Robotics, Railway Engineering...): its courses, and project ideas that draw on everything learned across them.
 export default function FieldView({ field, courses, evidence, demo, onOpenCourse }: { field: string; courses: Course[]; evidence: Evidence[]; demo: boolean; onOpenCourse: (id: string) => void }) {
   const cfg = demo ? DEMO_CONFIG : DEFAULT_CONFIG
   // one combined course, so the same project tools work across the field; concept ids are already unique per course
-  const virt: Course = useMemo(() => ({ ...courses[0], id: `field:${field}`, title: field, concepts: courses.flatMap((c) => c.concepts) }), [courses, field])
+  const virt: Course = useMemo(() => ({ ...courses[0], id: `field:${field}`, title: field, concepts: courses.flatMap((c) => courseConcepts(c)) }), [courses, field])
   const tops = useMemo(() => new Map(virt.concepts.map((k) => [k.id, evidence.some((e) => e.conceptId === k.id) ? topMastered(evidence, k.id, [0, 1, 2, 3, 4, 5, 6, 7], cfg) : -2] as const)), [virt, evidence, cfg])
   const understood = [...tops.values()].filter((t) => t >= 0).length
   return (
