@@ -29,10 +29,14 @@ export default function Legal() {
       <h2>What leaves your device</h2>
       <ul>
         <li>Topic text, pasted or opened material, your answers, your questions and concept titles go to this app's server and from there to the AI provider whose key is set: Google Gemini, OpenRouter, NVIDIA, or "another provider", which is any web address you type in Settings (for example Anthropic, Mistral, xAI or Together). This is to write lessons and check answers. That provider's own terms apply, and some free plans let the provider use the text. Do not enter personal details.</li>
+        <li>While the Settings switch "Link new lessons to what I already learned" is on (it is on by default), a new lesson request also carries the names and short results (formulas, definitions, assumptions) of your earlier lessons, so the provider does not repeat them. Turn it off and only the topic is sent.</li>
+        <li>Re-planning a course sends the titles and a passed, started or new status of your earlier lessons (never your answers or notes) to your chosen AI provider, and a re-plan can take 1 to 3 model requests.</li>
         <li>If you add a Tavily, Brave Search or Exa key, a short search phrase made from your topic goes to that service.</li>
+        <li>A search phrase made from a lesson's concept and course goes to the open lesson-source services OpenStax, Wikibooks, arXiv, DOAJ, Europe PMC and Open Library, and to CORE, Springer Nature and Semantic Scholar if a key for them is set. This is to find open books and papers to base the lesson on.</li>
+        <li>If you link a course to its syllabus and have a search key, the course name, code, institution and level go to your search service to list candidate pages. Nothing is read until you tick a page.</li>
         <li>Concept names, DOIs and paper titles go to Wikipedia, Wikimedia Commons, OpenAlex and Crossref to find reading, images and citation details. Your browser loads pictures from upload.wikimedia.org. Pages you open in the reader are fetched from the site you choose.</li>
         <li>Google sign-in and Drive backup: the code is built but is not configured in this copy. If an owner sets a Google client ID, your backup goes to a hidden app folder in your own Google Drive.</li>
-        <li>Your keys go only to the service they belong to. Courses, notes, progress and your name are not sent anywhere. "What was sent" in Settings lists each call and what it carried.</li>
+        <li>Your keys go only to the service they belong to. Apart from the short notes above, your courses, notes, progress and name are not sent anywhere. "What was sent" in Settings lists each call and what it carried.</li>
         <li>The app has no accounts, no analytics, no ads and no trackers.</li>
       </ul>
 
@@ -40,7 +44,7 @@ export default function Legal() {
       <p>Lessons are written by an AI model as a draft. They are not checked by a teacher and may contain mistakes. Check anything important against your textbook. Numbers in drills are computed by the app, and answers are checked on the server.</p>
 
       <h2>Reading sources</h2>
-      <p>Wikipedia text is shown as short excerpts with a link to the page, under its CC BY-SA licence. Research papers come from OpenAlex with links to the publisher.</p>
+      <p>Wikipedia text is shown as short excerpts with a link to the page, under its CC BY-SA licence. Research papers come from OpenAlex with links to the publisher. Open textbooks and papers come from the services named above and keep their own licences, which are shown on each source. Some are non-commercial only.</p>
 
       <h2>Your keys</h2>
       <p>On your own computer, API keys you add are saved in a file on the computer that runs the server and are not sent to the browser. In hosted mode, keys stay in your browser and are sent as request headers with your own requests; the server keeps none.</p>

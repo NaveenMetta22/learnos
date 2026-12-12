@@ -25,7 +25,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const noop = () => {}
 const homeProps: any = {
   courses: [], evidence: [], demo: false, cursor: null, cursorState: null, onContinue: noop, name: '', onOpenField: noop, onOpenCourse: noop, onOpenConcept: noop, onNewCourse: noop,
-  onAddToCourse: noop, onTrace: noop, onRename: noop, onArchive: noop, archived: [], onRestore: noop, onDelete: noop,
+  onAddToCourse: noop, onRename: noop, onArchive: noop, archived: [], onRestore: noop, onDelete: noop,
 }
 
 describe('accessibility (axe-core, serious and critical)', () => {

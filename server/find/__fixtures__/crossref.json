@@ -1,0 +1,4 @@
+{"message":{"items":[
+{"DOI":"10.1111/Heat.2","title":["Heat transfer in thin films"],"author":[{"given":"Hal","family":"Heat"}],"issued":{"date-parts":[[2017,3]]},"publisher":"Wiley","URL":"https://doi.org/10.1111/heat.2","license":[{"URL":"https://creativecommons.org/licenses/by/4.0/"}],"abstract":"<jats:p>Thin films conduct heat differently. We measure conductivity.</jats:p>","type":"journal-article"},
+{"DOI":"10.2222/book.9","title":["Principles of Thermodynamics"],"author":[],"issued":{"date-parts":[[2005]]},"publisher":"Elsevier","URL":"https://doi.org/10.2222/book.9","license":[{"URL":"https://www.elsevier.com/tdm/userlicense/1.0/"}],"type":"book"}
+]}}

@@ -1,0 +1,5 @@
+{"items":[
+{"id":31,"title":"University Physics Volume 2","meta":{"slug":"university-physics-volume-2","html_url":"https://openstax.org/details/books/university-physics-volume-2"},"license_name":"Creative Commons Attribution License","license_url":"https://creativecommons.org/licenses/by/4.0/","description":"<p>Covers thermodynamics, entropy, electricity and magnetism for calculus-based physics.</p>","book_state":"live","publish_date":"2016-10-06"},
+{"id":32,"title":"Biology 2e","meta":{"slug":"biology-2e","html_url":"https://openstax.org/details/books/biology-2e"},"license_name":"Creative Commons Attribution License","description":"<p>Cells, genetics and ecology.</p>","book_state":"live"},
+{"id":33,"title":"Retired Book on Thermodynamics","meta":{"slug":"old"},"license_name":"Creative Commons Attribution License","book_state":"retired"}
+]}

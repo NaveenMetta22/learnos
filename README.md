@@ -85,6 +85,11 @@ Only the steps that fit the idea are shown. A theory topic with no formulas skip
 - Upload notes or slides (text, PDF, PowerPoint)
 - Export notes as Markdown, LaTeX or print/PDF, and share a course as a study pack
 - Formulas, graphs, and number drills that check your units
+- A formula playground and sliders on figures, so you can change a value and watch the result
+- A course from a syllabus, a link or your own files, with a separate "Beyond your course" list
+- It asks instead of guessing: which module, what level, the exam date, and which country for school courses. It also asks for your own material when a lesson finds no sources or only weak ones
+- Rebuild course, Rebuild lesson and Undo
+- Open sources (open textbooks and papers) with [S] cites in the lesson
 - Reading suggestions from Wikipedia and OpenAlex
 
 ### Not done yet
@@ -172,7 +177,7 @@ For web search you can add a Tavily, Brave or Exa key (optional). More in [docs/
 
 ## Privacy, in short
 
-What you learn stays on your device. Topics, pasted material and your answers go to this app's server and on to the AI provider you picked. Short lookups go to Wikipedia and OpenAlex. No analytics, ads or trackers. Full details are in [PRIVACY.md](PRIVACY.md).
+What you learn stays on your device. Topics, pasted material and your answers go to this app's server and on to the AI provider you picked, plus short notes from your earlier lessons unless you turn off "Link new lessons to what I already learned" in Settings. Short lookups go to Wikipedia and OpenAlex. No analytics, ads or trackers. Full details are in [PRIVACY.md](PRIVACY.md).
 
 You must be 13 or older, and that's self-declared. Laws differ by country, so don't run it for younger children without legal advice ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
 
@@ -183,6 +188,7 @@ npm test                              # run the tests
 npx tsc -p tsconfig.app.json --noEmit # type check the app
 npx tsc -p tsconfig.node.json --noEmit# type check the server
 npm run lint                          # lint
+npm run e2e                           # browser tests with a fake AI (Playwright)
 npm run dev                           # Vite dev server
 ```
 

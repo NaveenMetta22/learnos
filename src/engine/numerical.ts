@@ -11,6 +11,14 @@ const fmt = (n: number) => (Math.abs(n) >= 1e6 || (Math.abs(n) < 1e-3 && n !== 0
 
 // Steps may use earlier results as s1, s2, ... (the result of step 1, 2, ...). A step is verified only if its expression evaluates to its stated result
 // and every earlier result it uses was itself verified.
+// Replaces s1, s2, ... with the parenthesised result pick(k) returns; a null pick marks the step unusable (ok false, '0' left in).
+export function substSteps(expr: string, pick: (k: number) => number | null, ok = true): { sub: string; ok: boolean } {
+  if (!ok) return { sub: '', ok: false }
+  let good = true
+  const sub = expr.replace(/\bs(\d{1,2})\b/g, (_m, k) => { const v = pick(Number(k)); if (v === null || v === undefined) { good = false; return '0' } return `(${v})` })
+  return { sub, ok: good }
+}
+
 export function verifySteps(raw: unknown): NumStep[] {
   const list = Array.isArray(raw) ? raw.slice(0, 10) : []
   const done: (NumStep | null)[] = []
@@ -19,14 +27,7 @@ export function verifySteps(raw: unknown): NumStep[] {
     if (!text) { done.push(null); continue }
     const result = Number(x?.result)
     const expr = str(x?.expr, 120)
-    let ok = !!expr && Number.isFinite(result)
-    const sub = ok
-      ? expr.replace(/\bs(\d{1,2})\b/g, (_m, k) => {
-          const p = done[Number(k) - 1]
-          if (!p || !p.verified) { ok = false; return '0' }
-          return `(${p.result})`
-        })
-      : ''
+    const { sub, ok } = substSteps(expr, (k) => (done[k - 1]?.verified ? done[k - 1]!.result : null), !!expr && Number.isFinite(result))
     done.push({ text, expr, result: Number.isFinite(result) ? result : 0, unit: str(x?.unit, 30), verified: ok && calcMatches(sub, result) })
   }
   return done.filter((s): s is NumStep => !!s)
@@ -75,11 +76,13 @@ export function cleanNumerical(n: unknown): Numerical | undefined {
   const problem = str(x?.problem, 500)
   const steps = verifySteps(x?.steps)
   if (!problem || steps.length < 2) return undefined
-  const lastOk = [...steps].reverse().find((s) => s.verified)
+  // A final answer is shown only when the LAST step verified: an earlier step's value with the final unit would be a wrong claim.
+  const last = steps[steps.length - 1]
+  const lastOk = last.verified ? last : undefined
   const a = Number(x?.answer)
-  const answer = lastOk && Number.isFinite(a) && calcMatches(String(lastOk.result), a) ? a : lastOk ? lastOk.result : null
+  const answer = lastOk ? (Number.isFinite(a) && calcMatches(String(lastOk.result), a) ? a : lastOk.result) : null
   const { model, rows } = sensitivityOf(x?.model, answer)
-  return { problem, steps, answer, unit: str(x?.unit, 30) || lastOk?.unit || '', ...(model ? { model } : {}), sensitivity: rows }
+  return { problem, steps, answer, unit: answer === null ? '' : str(x?.unit, 30) || lastOk?.unit || '', ...(model ? { model } : {}), sensitivity: rows }
 }
 
 export { fmt as formatNumber }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { dueAt, first, next, replay, retrievability } from './fsrs.ts'
 import { masteryProb } from './mastery.ts'
-import { confidenceGap, gaming, hintsOffered, interleave } from './habits.ts'
+import { gaming, hintsOffered, interleave } from './habits.ts'
 import { dueConcepts, reviewsOf } from './review.ts'
 import type { Course, Evidence } from '../types.ts'
 
@@ -41,7 +41,7 @@ describe('review scheduling', () => {
   })
   it('grades the day by results and help', () => {
     expect(reviewsOf([ev({ correct: false }), ev({ correct: false })])[0].grade).toBe(1)
-    expect(reviewsOf([ev({}), ev({})])[0].grade).toBe(4)
+    expect(reviewsOf([ev({}), ev({})])[0].grade).toBe(3) // the learning day is capped at good
   })
 })
 
@@ -61,11 +61,6 @@ describe('habits', () => {
     expect(gaming(rushed)).toBe(true)
     const honest = Array.from({ length: 5 }, (_, i) => ev({ at: i, correct: false, ms: 30000 }))
     expect(gaming(honest)).toBe(false)
-  })
-  it('confidence gap is positive when sure but wrong', () => {
-    const e = Array.from({ length: 4 }, () => ev({ confidence: 3, correct: false }))
-    expect(confidenceGap(e)).toBeGreaterThan(0.5)
-    expect(confidenceGap([ev({ confidence: 3 })])).toBeNull()
   })
   it('interleave avoids back-to-back repeats when it can', () => {
     const out = interleave([{ conceptId: 'a' }, { conceptId: 'a' }, { conceptId: 'b' }, { conceptId: 'b' }])

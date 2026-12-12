@@ -1,0 +1,12 @@
+{"results":[
+{"id":"https://openalex.org/W111","doi":"https://doi.org/10.1234/ENTROPY.1","display_name":"Entropy and the second law of thermodynamics","type":"article","publication_year":2019,
+ "authorships":[{"author":{"display_name":"Ada Lovelace"}},{"author":{"display_name":"Grace Hopper"}}],
+ "primary_location":{"source":{"host_organization_name":"Open Journals"}},
+ "best_oa_location":{"landing_page_url":"https://example.org/entropy-paper","pdf_url":"https://example.org/entropy.pdf","license":"cc-by"},
+ "abstract_inverted_index":{"Entropy":[0],"measures":[1],"the":[2,7],"number":[3],"of":[4,8],"microstates.":[5],"It":[6],"never":[9],"decreases":[10],"in":[11],"an":[12],"isolated":[13],"system.":[14]}},
+{"id":"https://openalex.org/W222","doi":null,"display_name":"Heat engines handbook","type":"article","publication_year":2020,"authorships":[],
+ "best_oa_location":{"landing_page_url":"https://publisher.example/heat","pdf_url":null,"license":null},
+ "abstract_inverted_index":{"Heat":[0],"engines":[1],"convert":[2],"heat":[3],"into":[4],"work":[5],"using":[6],"a":[7],"cycle.":[8],"Efficiency":[9],"is":[10],"limited.":[11]}},
+{"id":"https://openalex.org/W333","doi":"https://doi.org/10.5555/nc","display_name":"Statistical mechanics notes","type":"book","publication_year":2015,"authorships":[{"author":{"display_name":"Bob Boltzmann"}}],
+ "best_oa_location":{"landing_page_url":"https://example.org/stat-mech","license":"cc-by-nc-sa"},"abstract_inverted_index":null}
+]}

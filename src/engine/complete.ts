@@ -4,14 +4,20 @@ import { ceilingOf } from './levels.ts'
 
 // A topic is complete only when EVERY step the learner's depth covers is passed (PASS_RATE, see suggestNext).
 export function conceptComplete(all: Evidence[], conceptId: string, rungs: number[], cfg: DepthConfig = DEFAULT_CONFIG): boolean {
-  // A passed test-out counts, until the learner answers a step beyond the first (they chose to learn it after all).
-  if (tested.has(conceptId) && !all.some((e) => e.conceptId === conceptId && e.rung > 0)) return true
+  // A passed test-out always counts: later answers never undo it.
+  if (tested.has(conceptId)) return true
   return rungs.length > 0 && rungs.every((r) => rungPassed(all, conceptId, r, cfg))
 }
 
 // Concepts whose test-out was passed (persisted as db.meta `testout:<id>`, loaded by db.ts).
 const tested = new Set<string>()
 export const rememberTestedOut = (conceptId: string) => { tested.add(conceptId) }
+
+// Concepts that were cleared once (persisted as db.meta `cleared:<id>`). Cleared never goes away: later misses cannot re-lock what it opened.
+const clearedFlags = new Set<string>()
+export const rememberCleared = (conceptId: string) => { clearedFlags.add(conceptId) }
+export const forgetCleared = (conceptId: string) => { clearedFlags.delete(conceptId); tested.delete(conceptId) }
+export const hasClearedFlag = (conceptId: string) => clearedFlags.has(conceptId) || tested.has(conceptId)
 
 // The engine holds no rung list (steps are written lazily), so it is rungs 0..the course depth ceiling, as the app asks for them.
 // A course without depth info counts as one step.

@@ -93,6 +93,23 @@ function decodedTokens(text: string): string[] {
 
 const wordRe = (phrase: string) => new RegExp(`(^|[^a-z0-9])${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`)
 
+const optionCore = (opt: string) => opt.replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:(?:a|an|the) )+/, '').replace(/(?<=[a-z]{3})(?:es|s)$/, '')
+
+const STOP = new Set('the a an and or of to in on at is are was were be been it its this that these those with for as by from into than then so such not no can will would should could may might have has had do does did there their they them which who whom what when where why how also more most very'.split(' '))
+const contentWords = (t: string) => clean(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w)).map((w) => w.replace(/(?<=[a-z]{3})(?:es|s)$/, ''))
+// True when `text` repeats a free-text reference answer: at least 60% of its content words, or a run of 8 words in a row.
+export function overlapsReference(text: string, reference: string): boolean {
+  const ref = contentWords(reference)
+  if (ref.length) {
+    const have = new Set(contentWords(text))
+    const uniq = [...new Set(ref)]
+    if (uniq.length >= 2 && uniq.filter((w) => have.has(w)).length / uniq.length >= 0.6) return true
+  }
+  const rw = clean(reference).split(' ').filter(Boolean), tt = ' ' + clean(text) + ' '
+  for (let i = 0; i + 8 <= rw.length; i++) if (tt.includes(' ' + rw.slice(i, i + 8).join(' ') + ' ')) return true
+  return false
+}
+
 export function leaks(hint: string, item: Item, depth = 0): boolean {
   if (depth === 0 && decodedTokens(hint).some((d) => leaks(d, item, 1))) return true
   const h = clean(hint)
@@ -105,6 +122,8 @@ export function leaks(hint: string, item: Item, depth = 0): boolean {
   if (item.type === 'mcq' && item.options && typeof item.correctIndex === 'number') {
     const opt = clean(item.options[item.correctIndex] ?? '')
     if (opt.length >= 3 && wordRe(opt).test(h)) return true
+    const core = optionCore(opt) // the option without its article or plural: "A catalyst" is also given away by "the catalysts"
+    if (core && (core.length >= 4 || core.split(' ').length >= 2) && new RegExp(`(^|[^a-z0-9])${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(s|es)?($|[^a-z0-9])`).test(h)) return true
     const letter = String.fromCharCode(97 + item.correctIndex)
     if (new RegExp(`(option|choice|answer)\\s*\\(?${letter}\\)?(\\s|$|[.,;:!?])`).test(h)) return true
     if (new RegExp(`(option|choice|answer|number|no\\.?|#)\\s*\\(?${item.correctIndex + 1}\\)?($|\\.(?!\\d)|[^0-9.])`).test(h)) return true

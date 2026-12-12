@@ -1,3 +1,4 @@
+import { syncNow } from './clock.ts'
 import { db, putCourse, putPack, getPack, getCourseProgress } from './db.ts'
 import type { CardState, ConceptPack, Course } from './types.ts'
 import { buildPack, instantiatePack, parsePack, type PackOptions } from './studypack.ts'
@@ -17,7 +18,7 @@ export async function importStudyPack(text: string): Promise<Course> {
   for (const p of packs) await putPack(p)
   for (const [id, note] of Object.entries(notes)) {
     const state: CardState = { rung: null, phase: 'predict', guess: '', explainShown: null, tried: [], idx: 0, batchStart: 0, hints: 0, answerDraft: '', choice: null, result: null, wrongs: 0, dismissed: [], note }
-    await db.progress.put({ conceptId: id, courseId: course.id, state, updatedAt: Date.now() })
+    await db.progress.put({ conceptId: id, courseId: course.id, state, updatedAt: syncNow() })
   }
   return course
 }

@@ -1,6 +1,7 @@
+import MathText from './MathText.tsx'
 import { useId, useMemo, useState } from 'react'
 import type { Evidence, Practical } from '../types.ts'
-import { drawVars, evalWith } from '../engine/calc.ts'
+import { drawVars, evalWith, fillDrill } from '../engine/calc.ts'
 import { gradeNumber, parseNumber } from '../engine/grade.ts'
 import { leaks } from '../engine/leak.ts'
 import PlotIt from './PlotIt.tsx'
@@ -21,7 +22,7 @@ export default function NumericDrill({ drill, conceptId, rung, evidence, onEvide
       const vals = drawVars(drill.vars)
       const answer = evalWith(drill.expr, vals)
       if (answer === null) continue
-      const text = drill.question.replace(/\{([a-z])\}/g, (_, k) => String(vals[k]))
+      const text = fillDrill(drill.question, vals)
       const item = { id: itemId, kind: 'core' as const, type: 'number' as const, prompt: text, answerNumber: Number(answer.toPrecision(6)), referenceAnswer: '', hints: [], afterwards: '' }
       if (!leaks(text, item)) return { text, answer: item.answerNumber, item, vals }
     }
@@ -39,7 +40,7 @@ export default function NumericDrill({ drill, conceptId, rung, evidence, onEvide
   return (
     <div className="drill">
       <h4>Try the numbers</h4>
-      <p>{q.text}</p>
+      <p><MathText text={q.text} /></p>
       <label className="sr" htmlFor={`${uid}-${round}`}>Your answer{drill.unit ? ` in ${drill.unit}` : ''}</label>
       <div className="row">
         <input id={`${uid}-${round}`} inputMode="decimal" value={typed} disabled={state === 'right'} onChange={(e) => { setTyped(e.target.value); setState('ask') }} onKeyDown={(e) => e.key === 'Enter' && check()} />
@@ -49,8 +50,9 @@ export default function NumericDrill({ drill, conceptId, rung, evidence, onEvide
       </div>
       {state === 'wrong' && <p role="status">Not quite. Look at the formula above: which way should each number push the result? Try again, or ask for new numbers.</p>}
       {state === 'right' && <p role="status">Right. It works out to {q.answer} {drill.unit}.</p>}
-      <button type="button" className="link" aria-expanded={plot} onClick={() => setPlot(!plot)}>{plot ? 'Hide the plot' : 'Plot it'}</button>
-      {plot && <PlotIt key={round} drill={drill} start={q.vals} />}
+      {/* The plot marks this question's numbers, which would give the answer away, so it waits for a right answer. */}
+      {state === 'right' && <button type="button" className="link" aria-expanded={plot} onClick={() => setPlot(!plot)}>{plot ? 'Hide the plot' : 'Plot it'}</button>}
+      {state === 'right' && plot && <PlotIt key={round} drill={drill} start={q.vals} />}
       <button className="link" onClick={() => { setRound((r) => r + 1); setTyped(''); setState('ask') }}>New numbers</button>
     </div>
   )

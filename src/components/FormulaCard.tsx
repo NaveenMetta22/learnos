@@ -1,6 +1,7 @@
+import MathText from './MathText.tsx'
 import { useMemo, useState } from 'react'
 import type { ConceptPack, Evidence } from '../types.ts'
-import { gradeTyped } from '../engine/calc.ts'
+import { fillDrill, gradeTyped } from '../engine/calc.ts'
 import { formulaId } from '../engine/review.ts'
 import { sessionId } from '../store.ts'
 import Formula from './Formula.tsx'
@@ -31,7 +32,7 @@ export default function FormulaCard({ pack, rung, onEvidence, onDone }: { pack: 
         </>
       ) : d ? (
         <form onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; const g = gradeTyped(text, d.expr, d.vars); setBad(g === 'unreadable'); if (g !== 'unreadable') done(g === 'right', g) }}>
-          <p>{d.question.replace(/\{(\w)\}/g, '$1')}</p>
+          <p><MathText text={fillDrill(d.question, Object.fromEntries(Object.keys(d.vars).map((k) => [k, k])))} /></p>
           <label className="small" htmlFor="fc-in">Write it with {Object.keys(d.vars).join(' and ')}</label>
           <input id="fc-in" value={text} onChange={(e) => { setText(e.target.value); setBad(false) }} autoComplete="off" autoFocus />
           {bad && <p role="alert" className="small">I could not read that. Use letters like {Object.keys(d.vars).join(' and ')}, and * for times.</p>}

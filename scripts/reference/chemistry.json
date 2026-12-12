@@ -1,0 +1,37 @@
+[
+  {
+    "id": "chem-1", "subject": "chemistry stoichiometry",
+    "why": "2 H2 + O2 -> 2 H2O. n(H2) = 4.0 g / 2.0 g/mol = 2.0 mol. Ratio H2:H2O = 2:2 = 1:1, so n(H2O) = 2.0 mol. m = 2.0 mol * 18 g/mol = 36 g. 18 g uses 1 mol, 72 g doubles it, 3.6 g is off by 10, -36 is a sign error.",
+    "item": { "type": "number", "kind": "core", "prompt": "Hydrogen burns: 2 H2 + O2 -> 2 H2O. What mass of water forms from 4.0 g of H2? (M of H2 = 2.0 g/mol, M of H2O = 18 g/mol.)", "answerNumber": 36, "answerUnit": "g", "calc": "4/2*18", "hints": ["Convert grams of H2 to moles first.", "Use the mole ratio in the equation."], "afterwards": "Moles, ratio, then mass.", "skill": "calc" },
+    "wrongKey": 18,
+    "accept": ["36", "36 g", "36.0", "3.6e1", "3.6 x 10^1", "0.036 kg", "35.8"],
+    "reject": ["18", "72", "3.6", "-36", "360", "34"],
+    "rejectUnit": ["36 mol", "36 mL"],
+    "numerical": { "problem": "Mass of water from 4.0 g H2", "steps": [ { "text": "moles of H2", "expr": "4/2", "result": 2, "unit": "mol" }, { "text": "mass of H2O", "expr": "s1*18", "result": 36, "unit": "g" } ], "answer": 36 }
+  },
+  {
+    "id": "chem-2", "subject": "chemistry stoichiometry",
+    "why": "n(NaCl) = 5.85 g / 58.5 g/mol = 0.100 mol. V = 250 mL = 0.250 L. c = n / V = 0.100 / 0.250 = 0.40 mol/L. 0.10 forgets the volume, 4.0 is off by 10, 0.04 is off by 10 the other way, 1.6 inverts wrongly (0.4 * 4).",
+    "item": { "type": "number", "kind": "core", "prompt": "5.85 g of NaCl (M = 58.5 g/mol) is dissolved in water to make 250 mL of solution. What is the concentration in mol/L?", "answerNumber": 0.4, "answerUnit": "mol/L", "calc": "(5.85/58.5)/0.25", "hints": ["Find the amount in moles first.", "Convert millilitres to litres."], "afterwards": "c = n / V.", "skill": "calc" },
+    "wrongKey": 4,
+    "accept": ["0.4", "0.40", "0.4 M", "0.4 mol/L", "4e-1", "4.0 x 10^-1", ".4", "0.401", "400 mmol/L"],
+    "reject": ["0.1", "4.0", "0.04", "1.6", "-0.4", "0.5", "0.25"],
+    "numerical": { "problem": "Concentration of a salt solution", "steps": [ { "text": "moles of NaCl", "expr": "5.85/58.5", "result": 0.1, "unit": "mol" }, { "text": "concentration", "expr": "s1/0.25", "result": 0.4, "unit": "mol/L" } ], "answer": 0.4 }
+  },
+  {
+    "id": "chem-3", "subject": "chemistry stoichiometry", "mcq": true,
+    "why": "N2 + 3 H2 -> 2 NH3. Divide each amount by its coefficient: N2 2.0/1 = 2.0, H2 3.0/3 = 1.0. The smaller ratio limits: H2 is the limiting reagent (3.0 mol H2 supports only 1.0 mol N2 of the 2.0 mol present).",
+    "item": { "type": "mcq", "kind": "core", "prompt": "N2 + 3 H2 -> 2 NH3. A flask holds 2.0 mol N2 and 3.0 mol H2. Which reagent limits the amount of NH3 formed?", "options": ["N2 limits the reaction", "H2 limits the reaction", "Both are used up completely", "NH3 limits the reaction"], "correctIndex": 1, "hints": ["Divide each amount by its coefficient in the equation.", "Which result is smaller?"], "afterwards": "H2 gives 1.0, N2 gives 2.0.", "skill": "apply" },
+    "accept": [1],
+    "reject": [0, 2, 3]
+  },
+  {
+    "id": "chem-4", "subject": "chemistry stoichiometry",
+    "why": "Percent yield = actual / theoretical * 100 = 10.0 / 12.5 * 100 = 0.80 * 100 = 80 %. 125 inverts the ratio (12.5/10 * 100), 8 is off by 10, 20 is the loss (100 - 80), -80 is a sign error.",
+    "item": { "type": "number", "kind": "core", "prompt": "A reaction should give 12.5 g of product in theory, but only 10.0 g is collected. What is the percent yield?", "answerNumber": 80, "answerUnit": "%", "calc": "10/12.5*100", "hints": ["Compare what you got with what you could have got.", "Express the ratio as a percentage."], "afterwards": "actual over theoretical times 100.", "skill": "calc" },
+    "wrongKey": 125,
+    "accept": ["80", "80%", "80 %", "80.0", "8e1", "8.0 x 10^1", "79.5"],
+    "reject": ["125", "8", "20", "-80", "800", "75", "1.25"],
+    "numerical": { "problem": "Percent yield", "steps": [ { "text": "yield fraction", "expr": "10/12.5", "result": 0.8, "unit": "" }, { "text": "percent", "expr": "s1*100", "result": 80, "unit": "%" } ], "answer": 80 }
+  }
+]

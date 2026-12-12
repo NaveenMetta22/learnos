@@ -78,3 +78,21 @@ describe('device id stays with the browser', () => {
     expect(ls['learnos.name']).toBe('B')
   })
 })
+
+describe('restoring a backup', () => {
+  it('re-stamps restored rows so older tombstones elsewhere cannot delete them; sync imports keep stamps', async () => {
+    const ls: Record<string, any> = { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+    ;(globalThis as any).localStorage = ls
+    const added: Record<string, any[]> = {}
+    let cur = ''
+    vi.spyOn(db, 'table').mockImplementation(((t: string) => { cur = t; return { toArray: async () => [], clear: async () => {}, bulkAdd: async (rows: any[]) => { added[t] = rows } } }) as any)
+    vi.spyOn(db, 'transaction').mockImplementation(((...a: any[]) => a[a.length - 1]()) as any)
+    const bk = { app: 'learnos', schema: 2, exportedAt: '', tables: { courses: [{ id: 'c', updatedAt: 5 }], evidence: [{ conceptId: 'c.1', itemId: 'q', at: 5 }] }, local: {} }
+    const before = Date.now()
+    await importAll(bk)
+    expect(added.courses[0].updatedAt).toBeGreaterThanOrEqual(before); expect(added.evidence[0].at).toBe(5)
+    await importAll(bk, { keepStamps: true })
+    expect(added.courses[0].updatedAt).toBe(5)
+    void cur
+  })
+})

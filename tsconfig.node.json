@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "server/main.ts"]
+  "include": ["vite.config.ts", "server/main.ts", "server/find/**/*.ts", "server/asset-url.d.ts"]
 }

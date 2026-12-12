@@ -38,6 +38,6 @@ const version = (JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, 'p
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [react(), apiPlugin(), swPrecache()],
-  server: { port: 5173, strictPort: true, host: '127.0.0.1', fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.learnos-keys*', '**/CONDOM-REPORT.md', '**/server/**'] } }, // the sealed-answer file and server code must never be served as static files
-  test: { env: { LEARNOS_KEYS_FILE: path.join(os.tmpdir(), 'learnos-test-keys.json') } },
+  server: { port: 5173, strictPort: true, host: '127.0.0.1', fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.learnos-keys*', '**/CONDOM-REPORT.md', '**/server/**', '**/data/**', '**/.learnos-*'] } }, // the sealed-answer file and server code must never be served as static files
+  test: { setupFiles: ['./src/test-setup.ts'], env: { LEARNOS_FIND: 'off', LEARNOS_KEYS_FILE: path.join(os.tmpdir(), 'learnos-test-keys.json') } },
 })

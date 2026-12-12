@@ -51,9 +51,12 @@ describe('budget', () => {
     expect(tokensToday('hosted-hash')).toBe(0)
   })
   it('reads the settings headers, default 300000 and saver on', () => {
-    expect(prefsOf({})).toEqual({ limit: DEFAULT_LIMIT, saver: true })
-    expect(prefsOf({ 'x-learnos-token-limit': '0', 'x-learnos-saver': '0' })).toEqual({ limit: 0, saver: false })
+    expect(prefsOf({})).toEqual({ limit: DEFAULT_LIMIT, saver: true, bestLessons: true, costCap: 0 })
+    expect(prefsOf({ 'x-learnos-token-limit': '0', 'x-learnos-saver': '0' })).toEqual({ limit: 0, saver: false, bestLessons: true, costCap: 0 })
     expect(prefsOf({ 'x-learnos-token-limit': 'abc' }).limit).toBe(DEFAULT_LIMIT)
+    expect(prefsOf({ 'x-learnos-best-lessons': '0' }).bestLessons).toBe(false)
+    expect(prefsOf({ 'x-learnos-best-lessons': '1' }).bestLessons).toBe(true)
+    expect(prefsOf({ 'x-learnos-best-lessons': 'junk' }).bestLessons).toBe(true)
   })
 })
 
@@ -73,7 +76,7 @@ describe('saver routing', () => {
     expect(enoughAfterWordCheck([{ items: [1, 2, 3] }, { items: [1] }], 3)).toBe(false)
     expect(enoughAfterWordCheck([], 3)).toBe(false)
   })
-  it('output ceilings follow the tier', () => { expect(TOKENS).toEqual({ fast: 4096, strong: 8192 }) })
+  it('output ceilings follow the tier', () => { expect(TOKENS).toEqual({ fast: 8192, strong: 16384 }) })
   it('drops web hits from untrusted hosts without calling the judge', async () => {
     const hits = [{ title: 'Photosynthesis', url: 'https://en.wikipedia.org/wiki/Photosynthesis', snippet: 'Photosynthesis is how plants turn light into chemical energy.' }, { title: 'Photosynthesis', url: 'https://random-blog.example.com/p', snippet: 'Photosynthesis is how plants turn light into chemical energy.' }]
     let judged = 0

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "stat-1", "subject": "statistics",
+    "why": "Data 4, 8, 6, 10, 12: mean = 40/5 = 8. Squared deviations: 16, 0, 4, 4, 16 = 40. Sample variance = 40 / (n - 1) = 40 / 4 = 10. Sample SD = sqrt(10) = 3.1623. 2.83 is the population SD sqrt(40/5 = 8), 10 is the variance, 31.6 is off by 10, 3.0 and 3.2 round beyond the 1% tolerance, 8 is the mean.",
+    "item": { "type": "number", "kind": "core", "prompt": "A sample has the values 4, 8, 6, 10 and 12. What is the sample standard deviation (divide by n - 1)?", "answerNumber": 3.1623, "answerUnit": "", "calc": "sqrt(((4-8)^2+(8-8)^2+(6-8)^2+(10-8)^2+(12-8)^2)/4)", "hints": ["Start with the mean of the five values.", "Square each deviation from the mean and add them up."], "afterwards": "sqrt(40/4).", "skill": "calc" },
+    "wrongKey": 2.83,
+    "accept": ["3.1623", "3.16", "3.162", "3.1622777", "3.16e0", "3.16 x 10^0", "3.17", "√10"],
+    "reject": ["2.83", "10", "31.6", "0.316", "3.0", "3.2", "8", "-3.16"],
+    "numerical": { "problem": "Sample standard deviation of 4, 8, 6, 10, 12", "steps": [ { "text": "sum of squared deviations", "expr": "(4-8)^2+(8-8)^2+(6-8)^2+(10-8)^2+(12-8)^2", "result": 40, "unit": "" }, { "text": "sample variance", "expr": "s1/4", "result": 10, "unit": "" }, { "text": "standard deviation", "expr": "sqrt(s2)", "result": 3.1623, "unit": "" } ], "answer": 3.1623 }
+  },
+  {
+    "id": "stat-2", "subject": "statistics",
+    "why": "95% confidence margin of error = z * s / sqrt(n) = 1.96 * 10 / sqrt(100) = 1.96 * 10 / 10 = 1.96. 19.6 forgets dividing by sqrt(n) properly (1.96 * 10), 0.196 divides by n instead of sqrt(n) twice, 1.645 is the 90% z, 3.92 is the full interval width, -1.96 is a sign error.",
+    "item": { "type": "number", "kind": "core", "prompt": "A sample of n = 100 has standard deviation 10. Using z = 1.96, what is the margin of error of the 95% confidence interval for the mean?", "answerNumber": 1.96, "answerUnit": "", "calc": "1.96*10/sqrt(100)", "hints": ["The margin is z times the standard error.", "The standard error is s divided by the square root of n."], "afterwards": "z * s / sqrt(n).", "skill": "calc" },
+    "wrongKey": 19.6,
+    "accept": ["1.96", "1.960", "1.96e0", "196e-2", "1.96 x 10^0", "1.97", "1.95"],
+    "reject": ["19.6", "0.196", "1.645", "3.92", "-1.96", "10", "1.5"],
+    "numerical": { "problem": "Margin of error of a 95% confidence interval", "steps": [ { "text": "standard error", "expr": "10/sqrt(100)", "result": 1, "unit": "" }, { "text": "margin of error", "expr": "1.96*s1", "result": 1.96, "unit": "" } ], "answer": 1.96 }
+  },
+  {
+    "id": "stat-3", "subject": "statistics",
+    "why": "Binomial n = 4, p = 0.5, P(X = 2) = C(4,2) * 0.5^2 * 0.5^2 = 6 / 16 = 0.375 = 3/8. 0.75 doubles it, 0.25 is p squared times a wrong count, 0.0375 is off by 10, 6 is the count without probability, 0.625 is 1 - 0.375.",
+    "item": { "type": "number", "kind": "core", "prompt": "A fair coin is tossed 4 times. What is the probability of exactly 2 heads? Give a decimal.", "answerNumber": 0.375, "answerUnit": "", "calc": "6/2^4", "hints": ["Count the ways to place 2 heads among 4 tosses.", "Each particular sequence has the same probability."], "afterwards": "6 out of 16.", "skill": "calc" },
+    "wrongKey": 0.75,
+    "accept": ["0.375", ".375", "3.75e-1", "3.75 x 10^-1", "375e-3", "0.3750", "0.376", "3/8"],
+    "reject": ["0.75", "0.25", "0.0375", "6", "0.625", "-0.375", "0.5", "3.75"],
+    "numerical": { "problem": "Probability of exactly 2 heads in 4 tosses", "steps": [ { "text": "ways to choose the heads", "expr": "4*3/2", "result": 6, "unit": "" }, { "text": "number of equally likely sequences", "expr": "2^4", "result": 16, "unit": "" }, { "text": "probability", "expr": "s1/s2", "result": 0.375, "unit": "" } ], "answer": 0.375 }
+  },
+  {
+    "id": "stat-4", "subject": "statistics", "mcq": true,
+    "why": "Decision rule: reject H0 when p <= alpha. p = 0.03 <= alpha = 0.05, so reject H0 at the 5% level. Not rejecting would need p > alpha; a test never proves H0.",
+    "item": { "type": "mcq", "kind": "core", "prompt": "A hypothesis test gives p = 0.03. The chosen significance level is 0.05. What is the correct decision?", "options": ["Reject the null hypothesis at the 5% level", "Fail to reject the null hypothesis", "Accept the null hypothesis as proven", "The test is invalid because p is below 0.05"], "correctIndex": 0, "hints": ["Compare p with the significance level.", "Which is smaller?"], "afterwards": "p below alpha means reject.", "skill": "apply" },
+    "accept": [0],
+    "reject": [1, 2, 3]
+  },
+  {
+    "id": "stat-5", "subject": "statistics",
+    "why": "Equivalent forms of one half: 0.5 = 1/2 = 5e-1 = 50/100. A fair coin has P(heads) = 1/2 = 0.5. 2 is the reciprocal, 0.05 and 5 are off by 10, -0.5 is a sign error, 0.25 is P(two heads).",
+    "item": { "type": "number", "kind": "core", "prompt": "A fair coin is tossed once. What is the probability that it lands heads?", "answerNumber": 0.5, "answerUnit": "", "calc": "1/2", "hints": ["How many equally likely outcomes are there?"], "afterwards": "One of two outcomes.", "skill": "calc" },
+    "wrongKey": 2,
+    "accept": ["0.5", "1/2", "5e-1", ".5", "0.50", "5 x 10^-1", "5.0e-1", "0.501", "\\frac{1}{2}"],
+    "reject": ["2", "0.05", "5", "-0.5", "0.25", "0.75", "50"]
+  }
+]

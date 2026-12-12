@@ -1,0 +1,48 @@
+[
+  {
+    "id": "mech-1", "subject": "mechanics",
+    "why": "Constant acceleration from rest: s = (1/2) a t^2 = 0.5 * 2.0 * 8.0^2 = 0.5 * 2.0 * 64 = 64 m. Mass (1500 kg) is a distractor. 32 is half the answer (an extra factor 1/2), 128 forgets the 1/2, 640 is off by 10, -64 is a sign error.",
+    "item": { "type": "number", "kind": "core", "prompt": "A 1500 kg car starts from rest and accelerates at 2.0 m/s^2 for 8.0 s. How far does it travel in that time?", "answerNumber": 64, "answerUnit": "m", "calc": "0.5*2*8^2", "hints": ["Which distance formula applies when the start speed is zero?", "The mass does not matter here."], "afterwards": "s = 1/2 a t^2.", "skill": "calc" },
+    "wrongKey": 128,
+    "accept": ["64", "64 m", "64.0", "6.4e1", "6.4 x 10^1", "6.4×10^1", "6.4 \\times 10^{1}", "63.8", "0.064 km"],
+    "reject": ["32", "128", "640", "6.4", "-64", "65.5", "−64", "abc", ""],
+    "rejectUnit": ["64 s", "64 kg"],
+    "numerical": { "problem": "Distance in 8 s at 2 m/s^2 from rest", "steps": [ { "text": "t squared", "expr": "8^2", "result": 64, "unit": "s^2" }, { "text": "distance", "expr": "0.5*2*s1", "result": 64, "unit": "m" } ], "answer": 64 }
+  },
+  {
+    "id": "mech-2", "subject": "mechanics",
+    "why": "Vertical throw: v^2 = u^2 - 2 g h, v = 0 at the top, so h = u^2 / (2 g) = 14^2 / (2 * 9.8) = 196 / 19.6 = 10 m. 20 forgets the factor 2, 100 divides by 1.96 instead of 19.6, 1.0 is off by 10, -10 is a sign error.",
+    "item": { "type": "number", "kind": "core", "prompt": "A ball is thrown straight up at 14 m/s. Taking g = 9.8 m/s^2 and ignoring air, what maximum height does it reach above the hand?", "answerNumber": 10, "answerUnit": "m", "calc": "14^2/(2*9.8)", "hints": ["At the top the speed is zero.", "Use the equation that links speed, acceleration and height without time."], "afterwards": "h = u^2/2g.", "skill": "calc" },
+    "wrongKey": 20,
+    "accept": ["10", "10 m", "10.0", "1e1", "1.0 x 10^1", "9.95", "10.05"],
+    "reject": ["20", "100", "1.0", "-10", "11.5", "5"],
+    "numerical": { "problem": "Maximum height of a ball thrown up at 14 m/s", "steps": [ { "text": "u squared", "expr": "14^2", "result": 196, "unit": "m^2/s^2" }, { "text": "2g", "expr": "2*9.8", "result": 19.6, "unit": "m/s^2" }, { "text": "height", "expr": "s1/s2", "result": 10, "unit": "m" } ], "answer": 10 }
+  },
+  {
+    "id": "mech-3", "subject": "mechanics",
+    "why": "Work W = F d cos(theta) = 12 N * 5 m * cos 60 deg = 60 * 0.5 = 30 J. 60 forgets cos, 51.96 uses sin 60 (0.866) instead, -30 is a sign error, 300 is off by 10.",
+    "item": { "type": "number", "kind": "core", "prompt": "A rope pulls a crate 5.0 m along the floor with a steady 12 N force at 60 degrees above the floor. How much work does the rope do?", "answerNumber": 30, "answerUnit": "J", "calc": "12*5*cosd(60)", "hints": ["Only the part of the force along the motion does work.", "Which trig function gives the along-the-floor part?"], "afterwards": "W = F d cos(theta).", "skill": "calc" },
+    "wrongKey": 60,
+    "accept": ["30", "30 J", "30.0", "3e1", "3.0 x 10^1", "0.03 kJ", "29.8"],
+    "reject": ["60", "51.96", "52", "-30", "300", "3", "15"],
+    "rejectUnit": ["30 W", "30 N"],
+    "numerical": { "problem": "Work done by an angled force", "steps": [ { "text": "cosine of 60 degrees", "expr": "cosd(60)", "result": 0.5, "unit": "" }, { "text": "work", "expr": "12*5*s1", "result": 30, "unit": "J" } ], "answer": 30 }
+  },
+  {
+    "id": "mech-4", "subject": "mechanics", "graphRead": true,
+    "why": "Exact graph v = 20 - 4 t on t in [0, 10]. Reading the time where v = 8: 20 - 4 t = 8, 4 t = 12, t = 3 s. 5 is where v = 0, 30 and 0.3 are off by 10, -3 is a sign error, 12 is the speed drop.",
+    "item": { "type": "number", "kind": "core", "prompt": "On the graph of velocity against time shown above, at what time is the velocity equal to 8 m/s?", "answerNumber": 3, "answerUnit": "s", "figure": { "kind": "function", "title": "Velocity of a trolley", "x": { "label": "t (s)", "min": 0, "max": 10 }, "y": { "label": "v (m/s)" }, "curves": [ { "expr": "20-4*x", "label": "v" } ] }, "read": { "curve": 0, "y": 8 }, "hints": ["Find 8 on the vertical axis and move across to the line.", "Then read straight down to the time axis."], "afterwards": "20 - 4t = 8.", "skill": "read" },
+    "wrongKey": 5,
+    "accept": ["3", "3 s", "3.0", "3.00", "3e0", "0.05 min", "3.02"],
+    "reject": ["5", "30", "0.3", "-3", "12", "2", "4"]
+  },
+  {
+    "id": "mech-5", "subject": "mechanics",
+    "why": "Unit conversion: 1500 g = 1500 / 1000 kg = 1.5 kg. 1500 is the unconverted number, 0.15 and 15 are off by a factor of 10, 1.5 g is the wrong unit, -1.5 is a sign error.",
+    "item": { "type": "number", "kind": "core", "prompt": "A trolley has a mass of 1500 g. Give its mass in kilograms.", "answerNumber": 1.5, "answerUnit": "kg", "calc": "1500/1000", "hints": ["How many grams make one kilogram?"], "afterwards": "Divide grams by 1000.", "skill": "calc" },
+    "wrongKey": 15,
+    "accept": ["1.5", "1.5 kg", "1.50", "1.5e0", "15e-1", "1500 g", "3/2", "1500 grams"],
+    "reject": ["1500", "0.15", "15", "-1.5", "1.6", "1.4"],
+    "rejectUnit": ["1.5 g", "1.5 mg"]
+  }
+]

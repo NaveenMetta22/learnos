@@ -30,6 +30,14 @@ describe('buildPack', () => {
   })
 })
 
+describe('buildPack privacy', () => {
+  it('never carries syllabus, clarifications or pendingAsks', () => {
+    const c = { ...course, syllabus: { name: 'SYLLABUSNAME-XYZ', topics: [], outcomes: [], books: [], sources: [] }, clarifications: [{ askId: 'level', step: 'outline', ask: 'CLARQ?', answer: 'CLARANS', assumed: false, at: 1 }], pendingAsks: [{ id: 'p', ask: 'PENDINGQ?', why: 'w', freeText: true, step: 'outline', source: 'model', blocking: true }] } as Course
+    const t = JSON.stringify(buildPack(c, { 'c1.1': pack }, {}, opt))
+    for (const s of ['syllabus', 'clarifications', 'pendingAsks', 'SYLLABUSNAME-XYZ', 'CLARANS', 'PENDINGQ']) expect(t).not.toContain(s)
+  })
+})
+
 describe('import', () => {
   it('keeps a missing level and region empty (no guess)', () => {
     const g = JSON.parse(JSON.stringify(buildPack(course, { 'c1.1': pack }, {}, opt)))

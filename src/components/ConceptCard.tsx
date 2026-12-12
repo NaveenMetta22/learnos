@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import type { Practical, Bridge, Depth, CardState, OutlineConcept, ConceptPack, Evidence, Diag, Intent, Item, Phase, Rung, Stroke } from '../types.ts'
+import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import type { Practical, Bridge, Depth, CardState, OutlineConcept, ConceptPack, Evidence, Diag, Intent, Item, Phase, Rung, Stroke, Worked, Ask, Clarification } from '../types.ts'
+import CheckThese, { Assumptions } from './CheckThese.tsx'
 import Scratchpad from './Scratchpad.tsx'
 import { Lock } from './Icons.tsx'
 import SourceCards, { type Reading } from './SourceCards.tsx'
@@ -8,13 +9,16 @@ import { levelName } from '../engine/levels.ts'
 import { suggestNext } from '../engine/suggestNext.ts'
 import { conceptComplete, stepsOf } from '../engine/complete.ts'
 import Rich from './Rich.tsx'
-import Steps from './Steps.tsx'
-import { gradeNumber, parseNumber } from '../engine/grade.ts'
+import MathText from './MathText.tsx'
+import { unitMath } from '../engine/latex.ts'
+import Figure from './Figure.tsx'
+import { fmtNumber, gradeNumber, parseNumber } from '../engine/grade.ts'
 import { fadeStage } from '../engine/fade.ts'
 import { gaming, hintsOffered } from '../engine/habits.ts'
+import { breakerTarget } from '../engine/breaker.ts'
 import { leaksAny, SAFE_HINTS } from '../engine/leak.ts'
 import { buildSourceQuery } from '../engine/sourceq.ts'
-import { diagnose, getBridge, gradeItem, reexplain, readUrl, type Attempt, type PageInfo, type Weak } from '../api.ts'
+import { diagnose, getBridge, gradeItem, matchSources, reexplain, readUrl, type Attempt, type PageInfo, type Weak } from '../api.ts'
 import { sessionId } from '../store.ts'
 import { formatNumber } from '../engine/numerical.ts'
 import NumericDrill from './NumericDrill.tsx'
@@ -23,11 +27,21 @@ import { saveReport } from '../reports.ts'
 import { loadProfile } from '../profile.ts'
 import { loadTokenPrefs } from '../keys.ts'
 import Formula from './Formula.tsx'
-import AboutLesson from './AboutLesson.tsx'
+import Playground from './Playground.tsx'
+import AboutLesson, { groundCounts } from './AboutLesson.tsx'
+import SourceChips from './SourceChips.tsx'
+import SourcesPanel from './SourcesPanel.tsx'
+import type { PartCite, Source } from '../types.ts'
 const ExplainBack = lazy(() => import('./ExplainBack.tsx')) // rarely opened: kept out of the first download
 import { bridgeFromPack, cleanGuess, MAX_GUESS, SAVER_LINE } from '../engine/guess.ts'
-import { db, courseIdOf } from '../db.ts'
+import { db, courseIdOf, getTeach, putTeach } from '../db.ts'
 import { earlierTrap } from '../engine/errortags.ts'
+import { addVersion, alreadyShown, earlier, latest, parseTeach, setDiagnosis, usedMethods, type Teach, type TeachVersion } from '../engine/teachlog.ts'
+import { currentQuestion } from '../resume.ts'
+import { seedLesson } from '../engine/teachseed.ts'
+import { METHODS } from '../engine/methods.ts'
+import { carry, carrySteps } from '../engine/workedcarry.ts'
+import CarryPanel from './CarryPanel.tsx'
 
 interface Props {
   intent: Intent
@@ -57,27 +71,48 @@ interface Props {
   oneLine?: string
   courseConcepts?: OutlineConcept[]
   prereqs: { id: string; title: string }[]
-  onGoTo: (conceptId: string) => void
+  onGoTo: (conceptId: string, back?: { id: string; title: string }) => void
+  asks?: Ask[] // questions the lesson writer wants answered (shown as "Check these"; the lesson is already here)
+  assumed?: Clarification[] // what was assumed for this lesson, shown muted with a Change link
+  onAnswerAsks?: (asks: Ask[], answers: Record<string, string>) => Promise<void>
+  onChangeAssumption?: (c: Clarification, answer: string) => void
+  onGrounding?: (got: { cites: PartCite[]; sources: Source[] } | null) => void // the background source match is done (null: it could not run); the owner saves it
+  cameFrom?: { id: string; title: string } // set when the learner was sent here by the 3-strike breaker: say why, and offer the way back
 }
 
-type Result = { ok: boolean; feedback?: string; afterwards?: string } | null
+type Result = { ok: boolean; feedback?: string; afterwards?: string; reference?: string } | null
 
 // The working side of an idea: the formula, where it comes from, why it looks that way, what moves it, and one worked number.
 // Fading: the more you have shown, the less is handed over. The check here is practice only; it records nothing.
+// A fully worked solution: every step with its why, then the final answer written the way an exam expects.
+export function WorkedSolution({ w, n, chips }: { w: Worked; n: number; chips?: ReactNode }) {
+  return (
+    <div className="example worked">
+      <b>Worked solution{n > 0 ? ` ${n + 1}` : ''}</b>
+      <p><MathText text={w.problem} /></p>
+      {w.figure && <Figure figure={w.figure} />}
+      <ol className="derive">{w.steps.map((x, i) => (<li key={i}><MathText text={x.do} />{x.why && <div className="muted small">Why: <MathText text={x.why} /></div>}</li>))}</ol>
+      <p><b>Answer: </b><MathText text={w.answer} />{w.unit && !w.answer.includes(w.unit) ? <> <MathText text={unitMath(w.unit)} /></> : null}</p>
+      <div className="writeas"><b>How to write it</b><p><MathText text={w.writeAs} /></p></div>
+      {carrySteps(w) && <CarryPanel steps={carrySteps(w)!.computed} compute={(k, f) => carry(w, k, f)} />}
+      {chips}
+    </div>
+  )
+}
+
 function WorkedExample({ ex, stage }: { ex: NonNullable<Practical['example']>; stage: 'full' | 'partial' | 'alone' }) {
   const [typed, setTyped] = useState('')
   const [done, setDone] = useState(false)
   const [ok, setOk] = useState(false)
   const own = stage === 'full' || ex.steps.length === 0 ? 'full' : stage
   const steps = own === 'alone' && !done ? [] : own === 'partial' && !done ? ex.steps.slice(0, -1) : ex.steps
-  const unit = ex.unit ? ` ${ex.unit}` : ''
   return (
     <details>
       <summary>A worked example</summary>
-      <p>{ex.problem}</p>
-      <ol className="derive">{steps.map((x, i) => (<li key={i}>{x}</li>))}</ol>
+      <p><MathText text={ex.problem} /></p>
+      <ol className="derive">{steps.map((x, i) => (<li key={i}><MathText text={x} /></li>))}</ol>
       {own === 'full' || done ? (
-        <p><b>Answer:</b> {ex.answer}{unit} <span className="muted small">(arithmetic checked by the app){own !== 'full' && (ok ? ' You got it.' : ' Not quite.')}</span></p>
+        <p><b>Answer:</b> {ex.answer}{ex.unit ? <> <MathText text={unitMath(ex.unit)} /></> : null} <span className="muted small">(arithmetic checked by the app){own !== 'full' && (ok ? ' You got it.' : ' Not quite.')}</span></p>
       ) : (
         <div className="row">
           <label className="sr" htmlFor="we-ans">Your answer</label>
@@ -90,7 +125,7 @@ function WorkedExample({ ex, stage }: { ex: NonNullable<Practical['example']>; s
   )
 }
 
-function PracticalBlock({ p, stage = 'full' }: { p: Practical; stage?: 'full' | 'partial' | 'alone' }) {
+function PracticalBlock({ p, stage = 'full', open = [] }: { p: Practical; stage?: 'full' | 'partial' | 'alone'; open?: string[] }) {
   return (
     <div className="practical">
       <details open>
@@ -98,54 +133,55 @@ function PracticalBlock({ p, stage = 'full' }: { p: Practical; stage?: 'full' | 
         <Formula p={p} />
         {p.symbols.length > 0 && (
           <dl className="symbols">
-            {p.symbols.map((s, i) => (<div key={i}><dt>{s.sym}</dt><dd>{s.meaning}{s.unit ? ` (${s.unit})` : ''}</dd></div>))}
+            {p.symbols.map((s, i) => (<div key={i}><dt>{s.sym}</dt><dd><MathText text={s.meaning} />{s.unit ? <> (<MathText text={unitMath(s.unit)} />)</> : null}</dd></div>))}
           </dl>
         )}
+        <Playground p={p} stems={open} />
       </details>
       {p.derivation.length > 0 && (
         <details>
           <summary>Where it comes from</summary>
-          <ol className="derive">{p.derivation.map((d, i) => (<li key={i}>{d}</li>))}</ol>
+          <ol className="derive">{p.derivation.map((d, i) => (<li key={i}><MathText text={d} /></li>))}</ol>
         </details>
       )}
       {p.why && (
         <details>
           <summary>Why it has this form</summary>
-          <p>{p.why}</p>
+          <p><MathText text={p.why} /></p>
         </details>
       )}
       {p.factors.length > 0 && (
         <details>
           <summary>What changes the result</summary>
-          <ul className="factors">{p.factors.map((f, i) => (<li key={i}><b>{f.name}.</b> {f.effect}</li>))}</ul>
+          <ul className="factors">{p.factors.map((f, i) => (<li key={i}><b>{f.name}.</b> <MathText text={f.effect} /></li>))}</ul>
         </details>
       )}
       {(p.assumptions?.length ?? 0) > 0 && (
         <details>
           <summary>Assumptions</summary>
-          <ul className="plain">{p.assumptions!.map((x, i) => (<li key={i}>{x}</li>))}</ul>
+          <ul className="plain">{p.assumptions!.map((x, i) => (<li key={i}><MathText text={x} /></li>))}</ul>
         </details>
       )}
       {(p.limits?.length ?? 0) > 0 && (
         <details>
           <summary>When it stops being valid</summary>
-          <ul className="plain">{p.limits!.map((x, i) => (<li key={i}>{x}</li>))}</ul>
+          <ul className="plain">{p.limits!.map((x, i) => (<li key={i}><MathText text={x} /></li>))}</ul>
         </details>
       )}
       {p.numerical && (
         <details>
           <summary>A worked numerical, step by step</summary>
-          <p>{p.numerical.problem}</p>
-          <ol className="derive steps">
+          <p><MathText text={p.numerical.problem} /></p>
+          <ol className="derive nsteps">
             {p.numerical.steps.map((x, i) => (
-              <li key={i} className={x.verified ? '' : 'unv'}>{x.text}{x.verified ? <> <b>= {formatNumber(x.result)}{x.unit ? ` ${x.unit}` : ''}</b></> : <> <span className="muted small">(not verified by the app: check this step yourself)</span></>}</li>
+              <li key={i} className={x.verified ? '' : 'unv'}><MathText text={x.text} />{x.verified ? <> <b>= {formatNumber(x.result)}{x.unit ? <> <MathText text={unitMath(x.unit)} /></> : null}</b></> : <> <span className="muted small">(not verified by the app: check this step yourself)</span></>}</li>
             ))}
           </ol>
-          {p.numerical.answer !== null && <p><b>Answer:</b> {formatNumber(p.numerical.answer)}{p.numerical.unit ? ` ${p.numerical.unit}` : ''} <span className="muted small">(each step recomputed by the app)</span></p>}
+          {p.numerical.answer !== null && <p><b>Answer:</b> {formatNumber(p.numerical.answer)}{p.numerical.unit ? <> <MathText text={unitMath(p.numerical.unit)} /></> : null} <span className="muted small">(each step recomputed by the app)</span></p>}
           {p.numerical.sensitivity.length > 0 && (
             <div className="sens">
               <b>How sensitive is it?</b>
-              <ul className="plain">{p.numerical.sensitivity.map((x, i) => (<li key={i}>{x.meaning ? `${x.meaning} (${x.sym}). ` : ''}{x.text}</li>))}</ul>
+              <ul className="plain">{p.numerical.sensitivity.map((x, i) => (<li key={i}>{x.meaning ? <><MathText text={x.meaning} /> ({x.sym}). </> : null}<MathText text={x.text} /></li>))}</ul>
               <p className="muted small">Worked out by the app from the formula, one input at a time.</p>
             </div>
           )}
@@ -153,8 +189,8 @@ function PracticalBlock({ p, stage = 'full' }: { p: Practical; stage?: 'full' | 
       )}
       {(p.consider?.length ?? 0) > 0 && (
         <details>
-          <summary>What an engineer must also consider</summary>
-          <ul className="plain">{p.consider!.map((x, i) => (<li key={i}>{x}</li>))}</ul>
+          <summary>What a practitioner must also consider</summary>
+          <ul className="plain">{p.consider!.map((x, i) => (<li key={i}><MathText text={x} /></li>))}</ul>
         </details>
       )}
       {p.example && <WorkedExample ex={p.example} stage={stage} />}
@@ -162,10 +198,56 @@ function PracticalBlock({ p, stage = 'full' }: { p: Practical; stage?: 'full' | 
   )
 }
 
+const dateOf = (at: number) => (at > 0 ? ` · ${new Date(at).toLocaleDateString()}` : '')
+const FROM_LABEL: Record<TeachVersion['from'], string> = { lesson: 'The original lesson', reteach: 'After a review', another: 'Another way', rebuild: 'After a rebuild' }
+const methodLine = (v: TeachVersion) => (METHODS[v.method] ? `This time: ${METHODS[v.method]}` : '')
+
+// Each version draws its own stored figures; only an original lesson with none stored falls back to the current rung's.
+const figsOf = (v: TeachVersion, figures?: Rung['figures'], legacy?: Rung['figure']) =>
+  v.figures?.length || v.figure ? { figures: v.figures, legacy: v.figure } : v.from === 'lesson' ? { figures, legacy } : {}
+
+// The newest explanation of a step, with every earlier one kept in a closed fold.
+function Versions({ now, before, figures, legacy }: { now: TeachVersion; before: TeachVersion[]; figures?: Rung['figures']; legacy?: Rung['figure'] }) {
+  return (
+    <div className="vers">
+      <h2>A different way to see it</h2>
+      {methodLine(now) && <p className="muted small">{methodLine(now)}</p>}
+      <Rich text={now.text} {...figsOf(now, figures, legacy)} />
+      {now.why && <p className="muted small">Why: <MathText text={now.why} /></p>}
+      <details className="fold">
+        <summary>Earlier explanations ({before.length})</summary>
+        {before.map((v, i) => (
+          <div className="oldv" key={`${v.at}-${i}`}>
+            <p className="muted small">{v.method && METHODS[v.method] ? methodLine(v).replace('This time: ', 'Method: ') : FROM_LABEL[v.from]}{dateOf(v.at)}</p>
+            <Rich text={v.text} {...figsOf(v, figures, legacy)} />
+          </div>
+        ))}
+      </details>
+    </div>
+  )
+}
+
 export default function ConceptCard(p: Props) {
   const cfg = p.demo ? DEMO_CONFIG : DEFAULT_CONFIG
+  const notes = (
+    <>
+      <Assumptions items={p.assumed ?? []} notes={p.pack?.assumptions} onChange={p.onChangeAssumption} />
+      {p.onAnswerAsks && !!p.asks?.length && <CheckThese asks={p.asks} onAnswer={p.onAnswerAsks} />}
+    </>
+  )
   const rungs = useMemo(() => [...(p.pack?.rungs ?? [])].sort((a, b) => a.rung - b.rung), [p.pack])
   const available = rungs.map((r) => r.rung)
+  // After the lesson shows: match each teaching part to a real source in the background (once per lesson; the lesson is already readable).
+  const matching = useRef(false)
+  useEffect(() => {
+    const pk = p.pack
+    if (!pk || !pk.grounded || pk.matchedAt || !p.onGrounding || matching.current) return
+    matching.current = true
+    const t = window.setTimeout(() => { void matchSources(pk, { intent: p.intent, title: p.intent.topic, concept: { title: p.conceptTitle, term: p.sourceTerm, oneLine: p.oneLine } }).then((got) => p.onGrounding?.(got)).catch(() => p.onGrounding?.(null)) }, 1500)
+    return () => { window.clearTimeout(t); matching.current = false }
+  }, [p.pack?.id, p.pack?.matchedAt, !!p.pack?.grounded])
+  const srcOn = !!p.pack?.grounded
+  const chipsFor = (part: string) => (srcOn ? <SourceChips cites={p.pack?.cites} sources={p.pack?.sources} part={part} /> : null)
   const I = p.initial
   const [rungNo, setRungNo] = useState<number | null>(I?.rung ?? null)
   const [phase, setPhase] = useState<Phase>(I?.phase ?? (p.evidence.some((e) => e.conceptId === p.conceptId) ? 'explain' : 'overview'))
@@ -173,7 +255,7 @@ export default function ConceptCard(p: Props) {
   const [bridging, setBridging] = useState(false)
   const [guess, setGuess] = useState(I?.guess ?? '')
   const [explainText, setExplainText] = useState<{ style: string; text: string } | null>(I?.explainShown ?? null)
-  const shownTexts = useRef<string[]>([])
+  const [teach, setTeach] = useState<Teach>(() => parseTeach(null)) // what was already taught here, kept on the device
   const [tried, setTried] = useState<string[]>(I?.tried ?? [])
   const [idx, setIdx] = useState(I?.idx ?? 0)
   const [hints, setHints] = useState(I?.hints ?? 0)
@@ -207,12 +289,15 @@ export default function ConceptCard(p: Props) {
     if (result && window.matchMedia('(max-width: 999px)').matches) marginRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [result])
   const shownAt = useRef(Date.now())
+  const askedRef = useRef(new Set<string>()) // questions the learner has been shown on this card
+  useEffect(() => { if (phase === 'practice') askedRef.current.add(`${rungNo}:${idx}`) }, [phase, rungNo, idx])
   useEffect(() => { shownAt.current = Date.now() }, [idx, phase]) // time taken runs from the question appearing
   const [wrongs, setWrongs] = useState(I?.wrongs ?? 0)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [dismissed, setDismissed] = useState<number[]>(I?.dismissed ?? [])
   const [batchStart, setBatchStart] = useState(I?.batchStart ?? 0)
+  const [taughtThrough, setTaughtThrough] = useState<Set<string>>(new Set()) // open questions a reteach already answered: closed without credit
   const [diag, setDiag] = useState<Diag | null>(I?.diag ?? null)
   const [showOrig, setShowOrig] = useState(false)
   const [pausing, setPausing] = useState(false)
@@ -234,6 +319,27 @@ export default function ConceptCard(p: Props) {
     saveRef.current({ rung: rungNo, phase, guess, explainShown: explainText, tried, idx, batchStart, hints, answerDraft: answer, choice, result, wrongs, dismissed, note, ink, diag, bridge })
   }, [rungNo, phase, guess, explainText, tried, idx, batchStart, hints, answer, choice, result, wrongs, dismissed, note, ink, diag, bridge])
 
+  // Reopening: the current question comes from the answers on record (the first one in this batch with none), so it cannot drift from the saved position. Runs once, when the step's questions are known.
+  const reconciled = useRef(false)
+  const qRef = useRef<HTMLDivElement>(null)
+  const toQuestion = () => { window.setTimeout(() => qRef.current?.scrollIntoView?.({ block: 'start' }), 120) } // after the page has put itself back at the top
+  useEffect(() => {
+    const r = rungs.find((x) => x.rung === rungNo)
+    if (reconciled.current || !r) return
+    reconciled.current = true
+    const q = currentQuestion(r.items, p.evidence, batchStart)
+    const answeredHere = r.items.some((it) => p.evidence.some((e) => e.itemId === it.id))
+    if (!I && answeredHere && q > 0 && q < r.items.length) { setPhase('practice'); setIdx(q); toQuestion() } // progress lost but answers kept: continue at the next question, not the explanation
+    else if (I && phase === 'practice') {
+      const cur = r.items[idx]
+      if (!result && cur && p.evidence.some((e) => e.itemId === cur.id)) { // the answer was recorded but the position was not
+        if (q >= r.items.length) setPhase('done'); else setIdx(q)
+        resetItem()
+      }
+      toQuestion()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rungs, rungNo])
   // Start every new concept at its gentlest rung: our teaching pattern first, adapt from evidence.
   useEffect(() => {
     if (rungNo === null && available.length) setRungNo(Math.min(...available))
@@ -278,6 +384,12 @@ export default function ConceptCard(p: Props) {
     return () => { live = false }
   }, [diag?.tag, p.conceptId])
 
+  useEffect(() => {
+    let live = true
+    getTeach(p.conceptId).then((t) => { if (live) setTeach(t) }).catch(() => {})
+    return () => { live = false }
+  }, [p.conceptId, p.pack])
+
   if (p.loadError)
     return (
       <div className="panel">
@@ -298,25 +410,40 @@ export default function ConceptCard(p: Props) {
   const shownExplain = explainText?.text ?? rung.explanation
   const showDiag = !!diag && !explainText
   const orig = !explainText && (!diag || showOrig || !diag.reteach) // the extras of the original lesson (hook, example, mix-ups) show only with it
+  const newest = latest(teach, rung.rung)
+  const before = earlier(teach, rung.rung)
+  const useHist = !!newest && before.length > 0 // more than one explanation of this step: newest on top, the rest in a fold
+  // storage is the truth: read it, make sure the lesson's own text is kept as the first version, then add to it
+  const baseTeach = async () => seedLesson(await getTeach(p.conceptId), rungs, p.pack?.meta?.at ?? 0)
+  const saveTeach = async (t: Teach) => { setTeach(t); await putTeach(p.conceptId, t) }
+  const ctxOf = (t: Teach) => ({ usedMethods: usedMethods(t), alreadyShown: alreadyShown(t, rung.rung), beliefs: t.beliefs })
+  const rebuilt = () => { setExplainText(null); setDiag(null); setTried([]); setIdx(0); setBatchStart(0); setPhase('explain'); resetItem() }
 
   // What the learner answered on this rung (first try of each question), newest last. The server grades from its own sealed keys.
   const wrongOf = (r: Evidence) => items.find((i) => i.id === r.itemId)
   const attempts: Attempt[] = p.evidence.filter((e) => e.conceptId === p.conceptId && e.rung === rung.rung).sort((a, b) => a.at - b.at).slice(-8).flatMap((e) => { const it = wrongOf(e); return it?.keyId ? [{ itemId: it.keyId, prompt: it.prompt, learnerAnswer: e.answer ?? '', correct: e.correct, hints: e.hintsUsed }] : [] })
   const weak: Weak = { focus: diag?.focus ?? [], wrong: attempts.filter((a) => !a.correct).map((a) => ({ prompt: a.prompt, learnerAnswer: a.learnerAnswer })) }
+  const openStems = items.filter((i) => !p.evidence.some((e) => e.itemId === i.id)).map((i) => i.prompt) // the open questions' texts: a figure's readout is masked when it would give one away
   const seenPrompts = items.map((i) => i.prompt) // every question of this rung so far, so nothing earlier comes back
 
-  const openIds = (answered: Set<string>) => items.flatMap((i) => (i.keyId && !answered.has(i.keyId) ? [i.keyId] : [])) // the rung's questions not yet answered right: the server checks new text against their keys
+  const openIds = (answered: Set<string>) => items.flatMap((i) => (i.keyId && !answered.has(i.keyId) && !taughtThrough.has(i.keyId) ? [i.keyId] : [])) // the rung's questions not yet answered right: the server checks new text against their keys
 
   async function review() {
     setBusy(true)
     setErr(null)
     let got = false
     try {
-      const shown = [rung?.explanation ?? '', ...shownTexts.current, rung?.example ?? ''].filter(Boolean).map((t) => t.slice(0, 600))
+      const t0 = await baseTeach()
+      const shown = [...alreadyShown(t0, rung?.rung ?? 0).reverse(), rung?.example ?? ''].filter(Boolean).map((t) => t.slice(0, 600))
       const answered = new Set(attempts.filter((a) => a.correct).map((a) => a.itemId))
-      const d = await diagnose(p.intent, p.conceptTitle, rung?.rung ?? 0, shown, attempts, openIds(answered), await loadProfile(p.conceptId), guess)
-      if (d.reteach && leaksAny(d.reteach, rung?.items ?? [])) d.reteach = ''
-      if (d.reteach) shownTexts.current.push(d.reteach)
+      const d = await diagnose(p.intent, p.conceptTitle, rung?.rung ?? 0, shown, attempts, openIds(answered), await loadProfile(p.conceptId), guess, ctxOf(t0))
+      // Teach fully: a reteach that states an open question's answer is kept. That question is closed as taught-through (no credit; the fresh questions below replace it).
+      const through = [...(d.taughtThrough ?? []), ...(d.reteach ? (rung?.items ?? []).filter((i) => i.keyId && !answered.has(i.keyId) && leaksAny(d.reteach, [i])).map((i) => i.keyId!) : [])]
+      if (through.length) setTaughtThrough((s) => new Set([...s, ...through]))
+      let t1 = t0
+      if (d.reteach) t1 = addVersion(t1, { rung: rung?.rung ?? 0, method: d.method ?? '', text: d.reteach, at: Date.now(), why: d.beliefs?.[0] ?? d.focus[0] ?? 'Your answers on this step', from: 'reteach' })
+      if (d.beliefs?.length) t1 = setDiagnosis(t1, d.beliefs, d.breaks ?? '')
+      await saveTeach(t1)
       // the diagnosis is kept even if the new questions fail to come
       setDiag(d)
       setShowOrig(false)
@@ -361,12 +488,17 @@ export default function ConceptCard(p: Props) {
     setBusy(true)
     setErr(null)
     try {
-      const seenBefore = [rung?.explanation ?? '', ...shownTexts.current, rung?.example ?? ''].filter(Boolean).map((t) => t.slice(0, 200)).slice(-6)
-      const r = await reexplain(p.intent, p.conceptTitle, shownExplain, explainText?.style ?? 'original', guess, seenBefore, tried.length, { wrongAttempts: weak.wrong, lastDiagnosis: diag?.pattern ?? '' }, openIds(new Set(attempts.filter((a) => a.correct).map((a) => a.itemId))), await loadProfile(p.conceptId))
-      shownTexts.current.push(r.text)
-      if (leaksAny(r.text, rung?.items ?? [])) throw new Error('That explanation came too close to an answer, so I discarded it. Try again.')
+      const t0 = await baseTeach()
+      const seenBefore = [...alreadyShown(t0, rung?.rung ?? 0).reverse(), rung?.example ?? ''].filter(Boolean).map((t) => t.slice(0, 200)).slice(-6)
+      const r = await reexplain(p.intent, p.conceptTitle, shownExplain, explainText?.style ?? 'original', guess, seenBefore, tried.length, { wrongAttempts: weak.wrong, lastDiagnosis: diag?.pattern ?? '' }, openIds(new Set(attempts.filter((a) => a.correct).map((a) => a.itemId))), await loadProfile(p.conceptId), ctxOf(t0))
+      const through = (rung?.items ?? []).filter((i) => i.keyId && leaksAny(r.text, [i])).map((i) => i.keyId!) // the explanation is kept; the questions it answers are closed without credit
+      if (through.length) setTaughtThrough((s) => new Set([...s, ...through]))
+      let t1 = addVersion(t0, { rung: rung?.rung ?? 0, method: r.method, text: r.text, at: Date.now(), why: 'You asked for another way', from: 'another' })
+      if (r.beliefs.length) t1 = setDiagnosis(t1, r.beliefs, r.breaks)
+      await saveTeach(t1)
       setExplainText(r)
       setTried((t) => [...t, r.style])
+      if (through.length) await more(1) // a fresh instance replaces each question the explanation answered
     } catch (e: any) {
       setErr(e.message)
     } finally {
@@ -386,6 +518,7 @@ export default function ConceptCard(p: Props) {
     let ok = false
     let feedback: string | undefined
     let afterwards = ''
+    let reference = ''
     try {
       if (item.type === 'mcq' && choice === null) return
       const g = await gradeItem(item, { choice, answer })
@@ -393,9 +526,10 @@ export default function ConceptCard(p: Props) {
       feedback = g.feedback || undefined
       // older saved lessons still hold the explanation locally; sealed ones get it from the server only when it is due
       afterwards = item.keyId ? g.afterwards : ok || wrongs + 1 >= 2 ? item.afterwards : ''
+      reference = item.keyId ? g.reference ?? '' : ok || wrongs + 1 >= 2 ? (item.type === 'mcq' ? item.options?.[item.correctIndex ?? -1] ?? '' : item.type === 'number' ? `${typeof item.answerNumber === 'number' ? fmtNumber(item.answerNumber) : ''}${item.answerUnit ? ' ' + item.answerUnit : ''}` : item.referenceAnswer) : ''
     } catch (e: any) {
       setBusy(false)
-      if (e?.code === 'KEY_GONE') { setErr('This question was retired, so the lesson is being rewritten with fresh questions…'); p.onRenew().then(() => setErr('')); return } // the server forgot its answer key: rebuild instead of dead-ending
+      if (e?.code === 'KEY_GONE') { setErr('This question was retired, so the lesson is being rewritten with fresh questions…'); p.onRenew().then(rebuilt).catch((x) => setErr(x.message)); return } // the server forgot its answer key: rebuild instead of dead-ending
       setErr(e.message)
       return
     }
@@ -406,7 +540,7 @@ export default function ConceptCard(p: Props) {
     if (wrongs === 0 && !result && !seen) {
       p.onEvidence({ itemId: item.id, conceptId: p.conceptId, rung: rung.rung, kind: item.kind, correct: ok, hintsUsed: hints, answer: (item.type === 'mcq' ? item.options?.[choice ?? -1] ?? '' : answer).slice(0, 400), session: sessionId(), at: Date.now(), ms: Date.now() - shownAt.current })
     }
-    setResult({ ok, feedback, afterwards })
+    setResult({ ok, feedback, afterwards, reference })
     if (!ok) setWrongs((w) => w + 1)
   }
 
@@ -418,6 +552,9 @@ export default function ConceptCard(p: Props) {
 
   async function more(count?: number) {
     if (!rung) return
+    // two or more first-try misses since the last re-teach: the learner needs a new explanation first, then the questions
+    const since = Math.max(0, ...teach.versions.filter((v) => v.rung === rung.rung && v.from !== 'lesson').map((v) => v.at))
+    if (p.evidence.filter((e) => e.conceptId === p.conceptId && e.rung === rung.rung && !e.correct && e.at > since).length >= 2) return review()
     setBusy(true)
     setErr(null)
     try {
@@ -453,9 +590,9 @@ export default function ConceptCard(p: Props) {
         ? 'Next: a few more questions, or come back tomorrow.'
         : 'Next: read the idea, then try a question.'
 
-  // Three misses in the last four answers on this concept: offer to strengthen a prerequisite first.
-  const recent = p.evidence.filter((e) => e.conceptId === p.conceptId).sort((x, y) => x.at - y.at).slice(-4)
-  const stepBack = recent.length >= 3 && recent.filter((e) => !e.correct).length >= 3 && p.prereqs.length > 0 ? p.prereqs[p.prereqs.length - 1] : null
+  // Three first-try misses in the last four answers on this step: offer to strengthen the weakest prerequisite first.
+  const backId = breakerTarget(p.evidence, p.conceptId, rung.rung, p.prereqs.map((x) => x.id))
+  const stepBack = backId ? p.prereqs.find((x) => x.id === backId) ?? null : null
 
   const hintCap = hintsOffered(p.evidence, p.conceptId)
   const rushing = gaming(p.evidence.filter((e) => e.conceptId === p.conceptId))
@@ -490,8 +627,8 @@ export default function ConceptCard(p: Props) {
       <p className="muted tiny aibanner">AI-written draft. It can be wrong. Check anything important.</p>
       {p.fromClass && <p className="muted small">From class on {p.fromClass}</p>}
       {resumed && <p className="muted small">You’re back where you left off.</p>}
-      <Steps steps={myRungs.map((r) => ({ label: rungs.find((x) => x.rung === r)?.label ?? levelName(r), done: rungPassed(p.evidence, p.conceptId, r, cfg) }))} />
-      <div className="rungbar">
+      {p.cameFrom && <p className="notice small">You are here because <b>{p.cameFrom.title}</b> kept slipping, and it builds on this. A short strengthen, then back. <button type="button" className="link" onClick={() => p.onGoTo(p.cameFrom!.id)}>Back to {p.cameFrom.title}</button></p>}
+      <div className="rungbar" role="group" aria-label={`${myRungs.filter((r) => rungPassed(p.evidence, p.conceptId, r, cfg)).length} of ${myRungs.length} steps passed`}>
         {rungs.map((r) => {
           const st = rungState({ evidence: p.evidence, conceptId: p.conceptId, rung: r.rung, stage: p.intent.stage, available, protection, dismissed: [], cfg, ceiling: p.ceiling })
           const clickable = st === 'mastered' || st === 'learning' || st === 'offered'
@@ -512,19 +649,21 @@ export default function ConceptCard(p: Props) {
 
       <div className="workbench">
         <div className="work">
+      {phase === 'overview' && notes}
       {phase === 'overview' && (
         <AboutLesson pack={p.pack} conceptId={p.conceptId} title={p.conceptTitle} oneLine={p.oneLine} concepts={p.courseConcepts ?? []} goal={p.intent.goal} needsFirst={p.pack.needsFirst} buildsOn={p.pack.buildsOn ?? []} onStart={() => setPhase('predict')} />
       )}
       {phase === 'predict' && (
         <div className="guess">
           <h1 className="h2">{p.conceptTitle}</h1>
-          {rung.predict && <p className="lead">{rung.predict}</p>}
+          {notes}
+          {rung.predict && <p className="lead"><MathText text={rung.predict} /></p>}
           {rung.why && <p><b>Why this matters. </b>{rung.why}</p>}
-          <label htmlFor="guess"><b>What do you think is going on?</b> <span className="muted small">A short guess is fine. It is never marked.</span></label>
+          <label htmlFor="guess"><b>{rung.situation ? <MathText text={rung.situation} /> : 'What do you think is going on?'}</b> <span className="muted small">A short guess is fine. It is never marked.</span></label>
           <textarea id="guess" rows={3} maxLength={MAX_GUESS} value={guess} onChange={(e) => setGuess(e.target.value)} placeholder="Your best guess, in your own words" />
           <div className="row">
-            <button className="primary" onClick={() => submitGuess(false)} disabled={!guess.trim()}>Show me the idea</button>
-            <button type="button" className="link" onClick={() => submitGuess(true)}>Skip</button>
+            <button className="primary" onClick={() => submitGuess(false)} disabled={cleanGuess(guess).length < 3}>Show me the idea</button>
+            <button type="button" onClick={() => submitGuess(true)}>I don’t know yet</button>
             <span className="muted small">{guess.length} / {MAX_GUESS}</span>
           </div>
         </div>
@@ -533,52 +672,59 @@ export default function ConceptCard(p: Props) {
       {phase === 'explain' && (
         <>
           <h1 className="h2">{p.conceptTitle}</h1>
+          {notes}
           {diag && showDiag && (
             <>
               <div className="example">
                 <b>Where it went wrong</b>
-                <p>{diag.pattern}</p>
+                <p><MathText text={diag.pattern} /></p>
                 {trap && <p className="muted small">You hit this kind of trap before in {trap.course}: {trap.pattern}</p>}
+                {diag.beliefs?.map((b) => <p key={b}>You may think: <MathText text={b} /></p>)}
+                {diag.breaks && <p className="muted small">Where that breaks: <MathText text={diag.breaks} /></p>}
               </div>
-              {diag.reteach && <p className="body">{diag.reteach}</p>}
-              {diag.reteach && <button type="button" className="link small" onClick={() => setShowOrig(!showOrig)}>{showOrig ? 'Hide the original explanation' : 'Show the original explanation'}</button>}
+              {diag.reteach && !useHist && <Rich text={diag.reteach} />}
+              {diag.reteach && !useHist && <button type="button" className="link small" onClick={() => setShowOrig(!showOrig)}>{showOrig ? 'Hide the original explanation' : 'Show the original explanation'}</button>}
             </>
           )}
-          {orig && rung.predict && <p className="lead">{rung.predict}</p>}
+          {orig && rung.predict && <p className="lead"><MathText text={rung.predict} /></p>}
           {orig && guess.trim() && (
             <div className="example">
               <b>From your guess</b>
               <p className="muted small">You guessed: “{guess.trim()}”</p>
-              {bridging ? <p className="muted small" role="status">Reading your guess…</p> : bridge && <p>{bridge.text}</p>}
+              {bridging ? <p className="muted small" role="status">Reading your guess…</p> : bridge && <p><MathText text={bridge.text} /></p>}
             </div>
           )}
           {orig && rung.why && <p><b>Why this matters. </b>{rung.why}</p>}
-          {(!diag || !showDiag || !diag.reteach || showOrig) && <Rich text={shownExplain} />}
-          {rung.terms?.some((t) => t.term && t.plain) ? <details className="small"><summary>Words in this lesson</summary><ul className="plain">{rung.terms.filter((t) => t.term && t.plain).map((t) => <li key={t.term}><b>{t.term}</b>: {t.plain}</li>)}</ul></details> : null}
+          {useHist && newest ? <Versions now={newest} before={before} figures={rung.figures} legacy={rung.figure} /> : (!diag || !showDiag || !diag.reteach || showOrig) && <Rich text={shownExplain} figures={orig ? rung.figures : undefined} legacy={orig ? rung.figure : undefined} stems={openStems} after={orig && srcOn && shownExplain === rung.explanation ? (i) => chipsFor(`r${rung.rung}.e${i}`) : undefined} />}
+          {rung.terms?.some((t) => t.term && t.plain) ? <details className="small"><summary>Words in this lesson</summary><ul className="plain">{rung.terms.filter((t) => t.term && t.plain).map((t) => <li key={t.term}><b>{t.term}</b>: <MathText text={t.plain} /></li>)}</ul></details> : null}
           {orig && <ConceptImages query={buildSourceQuery(p.sourceTerm || p.conceptTitle, p.intent.subject, p.intent.field)} concept={{ title: p.conceptTitle, term: p.sourceTerm }} course={{ courseTitle: p.intent.topic, subject: p.intent.subject, field: p.intent.field, level: p.intent.level }} />}
+          {orig && rung.worked?.map((w, i) => <WorkedSolution key={i} w={w} n={i} chips={chipsFor(`r${rung.rung}.w${i}`)} />)}
           {orig && rung.example && (
             <div className="example">
               <b>Think of it like this: </b>
-              {rung.example}
+              <MathText text={rung.example} />
+              {chipsFor(`r${rung.rung}.x`)}
             </div>
           )}
           {orig && (p.pack?.misconceptions ?? []).filter((m) => m.wrong && m.fix).slice(0, 2).length > 0 && (
             <div className="example">
               <b>A common mix-up</b>
-              <ul className="plain">{(p.pack?.misconceptions ?? []).filter((m) => m.wrong && m.fix).slice(0, 2).map((m, i) => <li key={i}>{m.wrong} {m.fix}</li>)}</ul>
+              <ul className="plain">{(p.pack?.misconceptions ?? []).filter((m) => m.wrong && m.fix).slice(0, 2).map((m, i) => <li key={i}><MathText text={`${m.wrong} ${m.fix}`} /></li>)}</ul>
             </div>
           )}
           {orig && (p.pack?.meetAgain ?? []).length > 0 && (
             <div className="example">
               <b>You will meet this idea again</b>
-              <ul className="plain">{(p.pack?.meetAgain ?? []).map((m, i) => <li key={i}>{m}</li>)}</ul>
+              <ul className="plain">{(p.pack?.meetAgain ?? []).map((m, i) => <li key={i}><MathText text={m} /></li>)}</ul>
             </div>
           )}
           {explainText && <p className="muted small">Explained as: {explainText.style}</p>}
-          {rung.practical && <PracticalBlock p={rung.practical} stage={fadeStage(p.evidence, p.conceptId, rung.rung)} />}
+          {rung.practical && chipsFor(`r${rung.rung}.k0`)}
+          {rung.practical && <PracticalBlock p={rung.practical} stage={fadeStage(p.evidence, p.conceptId, rung.rung)} open={rung.items.filter((it) => it.type === 'number' && !p.evidence.some((e) => e.itemId === it.id)).map((it) => it.prompt)} />}
           {rung.practical?.drill && <NumericDrill drill={rung.practical.drill} conceptId={p.conceptId} rung={rung.rung} evidence={p.evidence} onEvidence={p.onEvidence} />}
           {err && <p className="err">{err}</p>}
           <div className="row">
+            {!item && rung.thin && <p className="muted small">This step has only a few questions. Use Rebuild this lesson for more.</p>}
             {item ? <button className="primary" onClick={() => setPhase('practice')}>Got it, try questions</button> : <button className="primary" onClick={() => setPhase('done')}>Back to the summary</button>}
             <button onClick={anotherWay} disabled={busy}>{busy ? 'Thinking…' : tried.length ? 'Another way again' : 'Explain another way'}</button>
           </div>
@@ -587,19 +733,21 @@ export default function ConceptCard(p: Props) {
 
       {phase === 'practice' && item && (
         <>
-          <div className="muted small">
-            Question {idx + 1 - batchStart} of {items.length - batchStart} · {item.kind === 'transfer' ? 'new situation' : item.kind === 'why' ? 'explain why' : 'try it'}
+          <div className="muted small" ref={qRef}>
+            Question {idx + 1 - batchStart} of {items.length - batchStart} · {item.kind === 'transfer' ? 'new situation' : item.kind === 'why' ? 'explain why' : 'try it'} · <button className="link small" onClick={() => setPhase('explain')}>Show explanation</button>
           </div>
           <div>
+              {rung.thin && <p className="muted small">This step has only a few questions. Use Rebuild this lesson for more.</p>}
               {rushing && <p className="muted small">Slow down for one question: read it, then try before clicking a hint.</p>}
-              <p className="lead">{item.prompt}</p>
+              {item.figure && <Figure figure={item.figure} stems={openStems} />}
+              <p className="lead"><MathText text={item.prompt} /></p>
 
               {item.type === 'mcq' && (
                 <div className="opts">
                   {item.options?.map((o, i) => (
                     <label key={i} className={`opt ${choice === i ? 'sel' : ''}`}>
                       <input type="radio" name="o" disabled={!!result?.ok} checked={choice === i} onChange={() => { setChoice(i); setResult(null) }} />
-                      {o}
+                      <MathText text={o} />
                     </label>
                   ))}
                 </div>
@@ -634,6 +782,7 @@ export default function ConceptCard(p: Props) {
 
       {phase === 'done' && (
         <>
+          {srcOn && <SourcesPanel sources={p.pack.sources ?? []} groundShare={(() => { const g = groundCounts(p.pack); return g.parts ? g.cited / g.parts : 0 })()} query={p.conceptTitle} />}
           <h1 className="h2">{mastered ? `You’ve got “${rung.label}”` : 'Good work so far'}</h1>
           {mastered ? (
             <p className="body">
@@ -703,7 +852,7 @@ export default function ConceptCard(p: Props) {
         {reporting === 'closed' && <button type="button" className="link small" onClick={() => setReporting('open')}>Report a mistake</button>}
         {reporting === 'closed' && (rebuild === 'ask' ? (
           <span role="group" aria-label="Rebuild this lesson" className="small"> This throws away this lesson and writes a new one. Your answers stay. Rebuild?{' '}
-            <button type="button" className="link small" onClick={() => { setRebuild('idle'); p.onRenew().catch(() => {}) }}>Rebuild</button>{' '}
+            <button type="button" className="link small" onClick={() => { setRebuild('idle'); p.onRenew().then(rebuilt).catch((x) => setErr(x.message)) }}>Rebuild</button>{' '}
             <button type="button" className="link small" autoFocus onClick={() => setRebuild('idle')}>Cancel</button>
           </span>
         ) : <button type="button" className="link small" onClick={() => setRebuild('ask')}>Rebuild this lesson</button>)}
@@ -728,20 +877,20 @@ export default function ConceptCard(p: Props) {
               {hints > 0 && (
                 <ol className="hints">
                   {item.hints.slice(0, hints).map((h, i) => (
-                    <li key={i}>{item.genericHints?.[i] ? 'A general nudge (the specific hint was withheld to avoid giving the answer): ' : ''}{h}</li>
+                    <li key={i}>{item.genericHints?.[i] ? 'A general nudge (the specific hint was withheld to avoid giving the answer): ' : ''}<MathText text={h} /></li>
                   ))}
                 </ol>
               )}
               {result && (
                 <div className={`result ${result.ok ? 'good' : 'bad'}`}>
-                  <b>{result.ok ? 'Yes, that works.' : 'Not quite yet.'}</b> {result.feedback}
-                  {result.afterwards && <div className="after">{result.afterwards}</div>}
+                  <b>{result.ok ? 'Yes, that works.' : 'Not quite yet.'}</b> <MathText text={result.feedback ?? ''} />
+                  {(result.reference || result.afterwards) && <div className="after">{result.reference && <p><b>Full answer: </b><MathText text={result.reference} /></p>}{result.afterwards && <MathText text={result.afterwards} />}</div>}
                 </div>
               )}
               {stepBack && (
                 <div className="notice">
                   <p>This one keeps slipping, and that is fine. It builds on <b>{stepBack.title}</b>. Let’s strengthen that first.</p>
-                  <button onClick={() => p.onGoTo(stepBack.id)}>Go to {stepBack.title}</button>
+                  <button onClick={() => p.onGoTo(stepBack.id, { id: p.conceptId, title: p.conceptTitle })}>Go to {stepBack.title}</button>
                 </div>
               )}
               </>
@@ -777,7 +926,7 @@ export default function ConceptCard(p: Props) {
             )}
             {side === 'why' && (
               <div className="origin">
-                <p><b>The lesson.</b> Written by an AI model as a draft, not checked by a teacher. {p.pack.grounding && p.pack.grounding.length > 0 ? <>It was reframed for your level from these pages: {p.pack.grounding.map((g, i) => <span key={g.url}>{i > 0 && ', '}<a href={g.url} target="_blank" rel="noopener noreferrer nofollow" onClick={(e) => { e.preventDefault(); openReading({ url: g.url, title: g.title }) }}>{g.title}</a></span>)}.</> : 'No web page was found for it, so it comes from the model\'s general knowledge.'} Numbers in worked examples and drills are calculated by the app, and answers are checked on the server.</p>
+                <p><b>The lesson.</b> {p.pack.sources && p.pack.sources.length > 0 ? (() => { const g = groundCounts(p.pack); return `Written by AI from ${p.pack.sources.length} ${p.pack.sources.length === 1 ? 'source' : 'sources'}; ${g.cited} of ${g.parts} parts matched. Not checked by a teacher.` })() : 'Written by an AI model as a draft, not checked by a teacher.'} {p.pack.grounding && p.pack.grounding.length > 0 ? <>It was reframed for your level from these pages: {p.pack.grounding.map((g, i) => <span key={g.url}>{i > 0 && ', '}<a href={g.url} target="_blank" rel="noopener noreferrer nofollow" onClick={(e) => { e.preventDefault(); openReading({ url: g.url, title: g.title }) }}>{g.title}</a></span>)}.</> : 'No web page was found for it, so it comes from the model\'s general knowledge.'} Numbers in worked examples and drills are calculated by the app, and answers are checked on the server.</p>
                 {p.pack.web && p.pack.web.length > 0 && <p><b>From the web.</b> Live search results given to the lesson writer: {p.pack.web.map((g, i) => <span key={g.url}>{i > 0 && ', '}<a href={g.url} target="_blank" rel="noopener noreferrer nofollow" onClick={(e) => { e.preventDefault(); openReading({ url: g.url, title: g.title }) }}>{g.title}</a> <span className="muted small">(fetched {g.fetched})</span></span>)}.</p>}
                 <p><b>The course plan.</b> {p.basis && p.basis.length > 0 ? <>Built from what these pages say a course like this contains: {p.basis.map((b, i) => <span key={b.url}>{i > 0 && ', '}<a href={b.url} target="_blank" rel="noopener noreferrer nofollow">{b.title || 'page'}</a></span>)}.</> : 'Planned by the AI model from its general knowledge of courses like this, and from any outline or notes you pasted.'}</p>
                 <p><b>Read more.</b> Encyclopedia articles come from Wikipedia, research papers from OpenAlex, and the pages you open come from the sites you choose. All have links, and none is rewritten by the AI.</p>

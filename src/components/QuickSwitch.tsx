@@ -1,3 +1,4 @@
+import { stripMath } from '../engine/latex.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { Course } from '../types.ts'
 import { db } from '../db.ts'
@@ -51,7 +52,7 @@ export default function QuickSwitch({ courses, open, onClose, onCourse, onConcep
       <ul id="quick-list" role="listbox">
         {hits.map((h, i) => (
           <li key={h.k} id={`qo-${i}`} role="option" aria-selected={i === sel}>
-            <button tabIndex={-1} className={i === sel ? 'on' : ''} onClick={() => pick(i)}>{h.label} <span className="muted small">{h.sub}</span></button>
+            <button tabIndex={-1} className={i === sel ? 'on' : ''} onClick={() => pick(i)}>{stripMath(h.label)} <span className="muted small">{h.sub}</span></button>
           </li>
         ))}
         {hits.length === 0 && <li className="muted small">Nothing matches.</li>}

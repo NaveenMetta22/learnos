@@ -5,6 +5,8 @@ import { levelName } from '../engine/levels.ts'
 import { ShareToggle } from './Network.tsx'
 import { topMastered, DEFAULT_CONFIG, DEMO_CONFIG } from '../engine/depth.ts'
 import type { BookPart } from '../export.ts'
+import type { Source } from '../types.ts'
+import { attributionLine } from './SourcesPanel.tsx'
 
 // Your own book for a course: what you guessed and wrote, in your words. Exports as Markdown.
 interface Props {
@@ -19,6 +21,18 @@ export default function Book({ course, evidence, demo, onBack, onOpen }: Props) 
   const [rows, setRows] = useState<Record<string, { guess: string; note: string }>>({})
   const [projects, setProjects] = useState<Project[]>([])
   useEffect(() => { listProjects(course.id).then(setProjects).catch(() => {}) }, [course.id])
+  // Sources used across the course's lessons (course-level list plus each lesson's own), de-duplicated.
+  const [bib, setBib] = useState<Source[]>([])
+  useEffect(() => {
+    let live = true
+    ;(async () => {
+      const seen = new Map<string, Source>()
+      for (const s of course.sources ?? []) seen.set(s.key || s.url, s)
+      for (const k of course.concepts) for (const s of (await getPack(k.id).catch(() => null))?.sources ?? []) if (!seen.has(s.key || s.url)) seen.set(s.key || s.url, s)
+      if (live) setBib([...seen.values()])
+    })()
+    return () => { live = false }
+  }, [course.id, course.sources, course.concepts])
   const cfg = demo ? DEMO_CONFIG : DEFAULT_CONFIG
   useEffect(() => {
     getCourseProgress(course.id).then((m) => setRows(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { guess: v.guess ?? '', note: v.note ?? '' }])))).catch(() => {})
@@ -39,6 +53,11 @@ export default function Book({ course, evidence, demo, onBack, onOpen }: Props) 
       lines.push(`## Project: ${p.title}`, '', `*${p.kind}, ${p.status === 'done' ? 'finished' : 'in progress'}*`, '', p.pitch, '')
       p.steps.forEach((s) => lines.push(`- [${s.done ? 'x' : ' '}] ${s.text}`))
       for (const [h, t] of [['Plan', p.plan], ['How it works', p.how], ['Why', p.why], ['Findings', p.notes]] as const) if (t) lines.push('', `**${h}.** ${t}`)
+      lines.push('')
+    }
+    if (bib.length) {
+      lines.push('## Sources', '', 'Lessons in this course were written by AI and matched to these open sources:', '')
+      bib.forEach((s) => lines.push(`- ${attributionLine(s)}`))
       lines.push('')
     }
     save(lines.join('\n'), 'md', 'text/markdown')
@@ -102,6 +121,12 @@ export default function Book({ course, evidence, demo, onBack, onOpen }: Props) 
             </section>
           )
         })}
+        {bib.length > 0 && (
+          <section className="entry bibliography" aria-labelledby="bib-h">
+            <h2 id="bib-h">Sources</h2>
+            <ul>{bib.map((s) => <li key={s.key || s.url} className="small">{attributionLine(s)}</li>)}</ul>
+          </section>
+        )}
         {projects.map((p) => (
           <section key={p.id} className="entry">
             <h2>Project: {p.title}</h2>

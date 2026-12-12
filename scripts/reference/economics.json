@@ -1,0 +1,36 @@
+[
+  {
+    "id": "econ-1", "subject": "economics",
+    "why": "Midpoint elasticity: %dQ = (80 - 100) / ((80 + 100)/2) = -20 / 90 = -0.2222. %dP = (12 - 10) / ((12 + 10)/2) = 2 / 11 = 0.1818. E = -0.2222 / 0.1818 = -1.2222, absolute value 1.2222 (demand is elastic). 0.82 inverts the ratio (9/11), 12.2 is off by 10, -1.22 keeps the sign when the absolute value is asked, 1.0 and 1.2 round beyond 1%.",
+    "item": { "type": "number", "kind": "core", "prompt": "When the price rises from 10 to 12, quantity demanded falls from 100 to 80. Using the midpoint method, what is the absolute value of the price elasticity of demand?", "answerNumber": 1.2222, "answerUnit": "", "calc": "abs(((80-100)/((80+100)/2))/((12-10)/((12+10)/2)))", "hints": ["Use the average of the old and new value as the base for each percentage change.", "Divide the quantity change by the price change."], "afterwards": "11/9.", "skill": "calc" },
+    "wrongKey": 0.82,
+    "accept": ["1.2222", "1.22", "1.222", "1.2222e0", "1.22 x 10^0", "11/9", "1.23"],
+    "reject": ["0.82", "12.2", "-1.22", "1.0", "1.5", "0.12", "2.0"],
+    "numerical": { "problem": "Midpoint price elasticity of demand", "steps": [ { "text": "percentage change in quantity", "expr": "(80-100)/((80+100)/2)", "result": -0.2222, "unit": "" }, { "text": "percentage change in price", "expr": "(12-10)/((12+10)/2)", "result": 0.1818, "unit": "" }, { "text": "absolute elasticity", "expr": "abs(s1/s2)", "result": 1.2222, "unit": "" } ], "answer": 1.2222 }
+  },
+  {
+    "id": "econ-2", "subject": "economics",
+    "why": "Spending multiplier = 1 / (1 - MPC) = 1 / (1 - 0.8) = 1 / 0.2 = 5. Change in output = 5 * 20 = 100 (billion dollars). 20 forgets the multiplier, 25 is 1/(1-0.8) applied to 5, 80 is the MPC share, -100 is a sign error, 1000 is off by 10.",
+    "item": { "type": "number", "kind": "core", "prompt": "The marginal propensity to consume is 0.8. Government spending rises by 20 billion dollars. By how much does total output rise, in billions of dollars?", "answerNumber": 100, "answerUnit": "billion dollars", "calc": "20/(1-0.8)", "hints": ["First find the multiplier from the marginal propensity to consume.", "Multiply the spending change by the multiplier."], "afterwards": "5 times 20.", "skill": "calc" },
+    "wrongKey": 25,
+    "accept": ["100", "$100", "100 billion", "$100 billion", "100.0", "1e2", "1.0 x 10^2", "100.5", "0.1 trillion"],
+    "reject": ["20", "25", "80", "-100", "1000", "10", "16"],
+    "numerical": { "problem": "Output change from a spending increase", "steps": [ { "text": "multiplier", "expr": "1/(1-0.8)", "result": 5, "unit": "" }, { "text": "output change", "expr": "s1*20", "result": 100, "unit": "billion dollars" } ], "answer": 100 }
+  },
+  {
+    "id": "econ-3", "subject": "economics",
+    "why": "Present value = FV / (1 + r)^t = 1210 / 1.1^2 = 1210 / 1.21 = 1000. 1100 discounts only one year (1210/1.1), 1210 is undiscounted, 100 and 10000 are off by 10, -1000 is a sign error.",
+    "item": { "type": "number", "kind": "core", "prompt": "You will receive 1210 dollars in 2 years. The interest rate is 10% a year, compounded yearly. What is its present value in dollars?", "answerNumber": 1000, "answerUnit": "dollars", "calc": "1210/1.1^2", "hints": ["Discount once for each year.", "Dividing by 1.1 undoes one year of interest."], "afterwards": "1210 / 1.21.", "skill": "calc" },
+    "wrongKey": 1100,
+    "accept": ["1000", "1,000", "$1,000", "$1000", "1000.00", "1e3", "1.0 x 10^3", "1 x 10^3", "1.000e3", "999.5"],
+    "reject": ["1210", "1100", "100", "10000", "-1000", "1100.5", "900"],
+    "numerical": { "problem": "Present value of 1210 dollars in 2 years at 10%", "steps": [ { "text": "discount factor for 2 years", "expr": "1.1^2", "result": 1.21, "unit": "" }, { "text": "present value", "expr": "1210/s1", "result": 1000, "unit": "dollars" } ], "answer": 1000 }
+  },
+  {
+    "id": "econ-4", "subject": "economics", "formula": true,
+    "why": "Total revenue TR = P * Q with inverse demand P = a - b Q, so TR = (a - b Q) Q = a Q - b Q^2. a*q-b*q (one Q too few), a-b*q (that is the price), a*q+b*q^2 (sign error), b*q^2 (drops a Q term), a*q^2-b*q (swapped powers) are wrong.",
+    "item": { "kind": "formula", "prompt": "Inverse demand is P = a - b Q. Write total revenue TR as a function of Q.", "expr": "a*q-b*q^2", "vars": { "a": { "min": 10, "max": 100, "step": 10 }, "b": { "min": 1, "max": 5, "step": 1 }, "q": { "min": 1, "max": 9, "step": 1 } } },
+    "accept": ["a*q-b*q^2", "q*(a-b*q)", "a*q-b*q*q", "-b*q^2+a*q", "(a-b*q)*q", "a*q - b*q^2", "q*a-q*q*b", "a*q-b*q^2+0"],
+    "reject": ["a*q-b*q", "a-b*q", "a*q+b*q^2", "b*q^2", "a*q^2-b*q", "a*q-b*q^3", "a*q-2*b*q^2"]
+  }
+]

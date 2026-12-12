@@ -1,0 +1,5 @@
+/* Styles for exact figures: schematic key, stacked panels and shaded regions. Imported by the figure components. */
+.figure.schematic { color: var(--ink); }
+.sch-key { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.sch-key li { display: flex; align-items: center; gap: 6px; }
+.fig-panels { display: flex; flex-direction: column; gap: 2px; }

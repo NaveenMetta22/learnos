@@ -11,7 +11,7 @@ import { subjectWords } from './sourceq.ts'
 export const THRESHOLD = 0.75
 export interface ConceptRef { title: string; term?: string; oneLine?: string }
 export interface CourseCtx { courseTitle?: string; subject?: string; field?: string; level?: string }
-export interface Candidate { title: string; extract: string; type: 'wikipedia' | 'paper'; year?: number | null; cited?: number }
+export interface Candidate { title: string; extract: string; type: 'wikipedia' | 'paper' | 'book'; year?: number | null; cited?: number }
 export interface Relevance { score: number; reasons: string[] }
 
 const STOP = new Set('a an the of to in on for and or with from about into is are was be as at by its it this that these those how what why when introduction intro basics basic fundamentals fundamental principles principle overview understanding learn learning class grade course level s'.split(' '))
@@ -27,6 +27,9 @@ const stem = (w: string): string => {
 }
 const same = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 5 && (a.startsWith(b) || b.startsWith(a))) || (a.slice(0, 6) === b.slice(0, 6) && a.length >= 6 && b.length >= 6)
 const toks = (t: string): string[] => (t.toLowerCase().replace(/['’]s\b/g, '').match(/[a-z0-9]+/g) ?? []).filter((w) => !STOP.has(w)).map(stem)
+// Shared with cites.ts (grounding checks): the same word stemming and fuzzy equality.
+export const stemTokens = toks
+export const sameStem = same
 const uniq = (a: string[]) => [...new Set(a)]
 const count = (words: string[], k: string) => words.reduce((n, w) => n + (same(w, k) ? 1 : 0), 0)
 

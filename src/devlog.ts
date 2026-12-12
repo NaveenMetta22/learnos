@@ -23,7 +23,6 @@ export const DEVLOG: LogEntry[] = [
     title: 'Trace It, server-side answer keys, plain icons',
     status: 'done',
     notes: [
-      'Trace It: type any everyday thing. The model writes one curious puzzle (for example why two pens cost very different amounts), you guess first, then walk 6 to 9 stages from raw material to your hand, meeting the jobs behind each stage. Each stage can start a real course on the idea behind it. A short check of three questions follows, then three more things to trace. Nothing is hardcoded: every trace is written live. Job names are marked as not yet checked against ESCO / ILO ISCO-08.',
       'Answer keys stay on the server: questions leave it as prompt, options and hints only. Right answers, numeric answers and the explanation after an answer are held server-side (kept in .learnos-keys.json) and come back from /api/grade; the explanation is released only after a right answer or two misses counted on the server. Lessons saved before this change still grade locally. Limit: the learner still owns the device, so stored progress can be edited locally.',
       'Locks in the contents list are now a plain one-colour line padlock instead of an emoji.',
       'Fixed: a course page opened blank until a tab was clicked (stale default tab name).',
@@ -59,7 +58,7 @@ export const DEVLOG: LogEntry[] = [
     notes: [
       'Lessons from the Quantify level up now have a working side: the formula and its symbols, where it comes from (derivation), why it has that form, what changes the result, and a worked number. The app re-does the worked example arithmetic in code and drops the example if it does not match.',
       'The history of how an idea and its formulas evolved comes from the existing past-to-present timeline, matched against Wikipedia.',
-      'Depth tiers: Basic is the minimum needed to understand the idea and the ideas that depend on it (learn acceleration, and also how braking and emergency stopping work). Ultra is research-level analysis. Each tier still includes the ones below.',
+      'Depth tiers: Basic is the minimum needed to understand the idea and the ideas that depend on it (learn acceleration, and also how slowing down and stopping work). Ultra is research-level analysis. Each tier still includes the ones below.',
       'Fundamentals cannot be skipped: a concept opens after its prerequisites are cleared (3 correct answers on the first level, with few hints, including a transfer or a why). Until then the learner can read an overview of it. A concept already started is never locked again. The one-day mastery wait does not block the next concept.',
       'Compare with another course: paste an outline or syllabus; the app lists what is covered and what is missing, and adds the missing topics where they fit in the order, after checking ids and prerequisites in code.',
       'Known gaps: nothing yet lets a learner who already knows a topic test out of its fundamentals; the practical block does not yet get its own numeric practice items; compare cannot read uploaded files, only pasted text.',

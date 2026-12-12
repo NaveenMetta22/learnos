@@ -1,0 +1,19 @@
+/* Course stages: contents headings, the Learn tab's stage panel. One colour: ink on paper. */
+.contents .stagehead { list-style: none; margin-block: var(--s3, 12px) 0; }
+.contents .stagehead button { display: block; width: 100%; text-align: start; background: none; border: 0; border-block-end: 1px solid var(--edge); padding: 6px 0; font-size: 1rem; color: var(--ink); cursor: pointer; min-height: 44px; }
+.contents .stagehead button::before { content: '+ '; color: var(--muted); }
+.contents .stagehead button[aria-expanded='true']::before { content: '\2013  '; }
+.contents .stagehead .stl { font-weight: 600; }
+.contents .stagehead button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.stagebox { border: 1px solid var(--edge); padding: var(--s4, 16px) var(--s5, 20px); margin-block-end: var(--s4, 16px); background: var(--paper); }
+.stagebox h3 { font-size: 1.15rem; margin: 0 0 4px; }
+.stagebox ol, .stagebox ul { margin: 8px 0; padding-inline-start: 1.2em; }
+.stagebox li { color: var(--ink); }
+.stagebox li.k { color: var(--muted); }
+.stagebox .stagebar { height: 4px; background: var(--soft); margin: 8px 0; }
+.stagebox .stagebar > i { display: block; height: 100%; background: var(--ink); }
+.stagebox button { font-size: 1rem; min-height: 44px; }
+.stagedone { border: 1px solid var(--ink); border-inline-start-width: 8px; }
+.stagelist { list-style: none; padding: 0; margin: 8px 0 0; }
+.stagelist li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-block-end: 1px solid var(--edge); }
+.stagelist .muted { color: var(--muted); }

@@ -1,6 +1,6 @@
 import type { Evidence, Stage } from '../types'
 import { suggestNext } from './suggestNext'
-import { conceptComplete, stepsOf } from './complete.ts'
+import { hasClearedFlag } from './complete.ts'
 
 // Deterministic depth rules. A model never decides who gets deeper material.
 
@@ -112,8 +112,11 @@ export function showSlowDown(all: Evidence[], conceptId: string, phase: string):
   return !last?.correct
 }
 
-// "Cleared" opens the next concept without the one-day wait. It is stricter than a few lucky answers: 3 distinct correct items on the first
-// rung, at least 2 of them with at most one hint, and a transfer or a why among them. Mastery (with the spacing check) still comes later.
+// "Cleared" opens the next concept without the one-day wait. It is stricter than a few lucky answers: 3 distinct correct first answers on the
+// first rung, each earning credit 1 - 0.35 per hint (never below 0), total credit at least 2.3, and at least one unhinted transfer or why among them.
+// Mastery (with the spacing check) still comes later.
+export const HINT_COST = 0.35
+export const CLEAR_CREDIT = 2.3
 export function conceptCleared(all: Evidence[], conceptId: string, cfg: DepthConfig = DEFAULT_CONFIG): boolean {
   if (topMastered(all, conceptId, [0, 1, 2, 3, 4, 5, 6, 7], cfg) >= 0) return true
   const best = new Map<string, Evidence>()
@@ -123,26 +126,61 @@ export function conceptCleared(all: Evidence[], conceptId: string, cfg: DepthCon
     if (!p || e.hintsUsed < p.hintsUsed) best.set(e.itemId, e)
   }
   const items = [...best.values()]
-  return items.length >= 3 && items.filter((e) => e.hintsUsed <= 1).length >= 2 && items.some((e) => e.kind === 'transfer' || e.kind === 'why')
+  const credit = items.reduce((n, e) => n + Math.max(0, 1 - HINT_COST * e.hintsUsed), 0)
+  return items.length >= 3 && credit >= CLEAR_CREDIT - 1e-9 && items.some((e) => e.hintsUsed === 0 && (e.kind === 'transfer' || e.kind === 'why'))
 }
 
 // Why a concept is locked: the prerequisites not yet cleared. A concept the learner has already started is never locked again.
 type Gate = { concepts: { id: string; prereqs: string[] }[]; depth?: unknown; intent?: unknown }
-const done = (all: Evidence[], course: Gate, id: string, cfg: DepthConfig) => conceptComplete(all, id, stepsOf(course, id), cfg) // every step of the course depth passed, not just the first
+// Cleared by the lesson's first level, or passed by test-out, or cleared once before (persisted, so later misses never re-lock a dependent).
+const done = (all: Evidence[], _course: Gate, id: string, cfg: DepthConfig) => hasClearedFlag(id) || conceptCleared(all, id, cfg)
 
-export function unmetPrereqs(all: Evidence[], course: Gate, conceptId: string, cfg: DepthConfig = DEFAULT_CONFIG): string[] {
-  const c = course.concepts.find((k) => k.id === conceptId)
-  if (!c || all.some((e) => e.conceptId === conceptId)) return []
+// Real lesson evidence on the concept's own items. A test-out (or placement) answer, right or wrong, is not "started": it must never unlock anything by itself.
+// Records saved before the `source` tag existed are recognised by the shape a test-out writes: lesson answers always carry the answer text and the time taken
+// (and the drill, a `num:` id), a test-out wrote neither, always on rung 0 with no hints, at most 3 answers in one session. If anything on the concept
+// looks like a lesson answer (any other shape, a fourth answer, a second session), none of it is treated as test-out.
+// Computed once per concept per evidence array (a render asks about every row; re-filtering all evidence each time was quadratic). The cache is dropped if the array grew.
+const legacyCache = new WeakMap<Evidence[], { len: number; by: Map<string, boolean> }>()
+export function legacyTestOut(all: Evidence[], id: string): boolean {
+  let c = legacyCache.get(all)
+  if (!c || c.len !== all.length) { c = { len: all.length, by: new Map() }; legacyCache.set(all, c) }
+  let v = c.by.get(id)
+  if (v === undefined) { v = computeLegacyTestOut(all, id); c.by.set(id, v) }
+  return v
+}
+function computeLegacyTestOut(all: Evidence[], id: string): boolean {
+  const mine = all.filter((e) => e.conceptId === id && e.source !== 'testout')
+  if (!mine.length || mine.length > 3) return false
+  if (new Set(mine.map((e) => e.session)).size > 1) return false
+  return mine.every((e) => e.rung === 0 && e.hintsUsed === 0 && e.answer === undefined && e.ms === undefined && !e.itemId.startsWith('num:'))
+}
+export const isTestOut = (all: Evidence[], e: Evidence) => e.source === 'testout' || (e.source === undefined && legacyTestOut(all, e.conceptId))
+export const started = (all: Evidence[], id: string) => !legacyTestOut(all, id) && all.some((e) => e.conceptId === id && e.source !== 'testout')
+
+// The one gate for every path (contents, opening, lesson writing, placement, locks). Strictly earlier valid prerequisites; with none, the previous concept.
+// `assume` lets a caller treat some concepts as cleared (the placement run clears them one by one).
+export function unmetPrereqs(all: Evidence[], course: Gate, conceptId: string, cfg: DepthConfig = DEFAULT_CONFIG, assume?: ReadonlySet<string>): string[] {
   const at = course.concepts.findIndex((k) => k.id === conceptId)
+  if (at <= 0 || started(all, conceptId) || hasClearedFlag(conceptId)) return [] // cleared or tested out: a re-plan must not lock it behind new prerequisites
   // only strictly earlier concepts can block: a missing, self or later prerequisite (a cycle) must never lock someone out for good
   const earlier = new Set(course.concepts.slice(0, at).map((k) => k.id))
-  return c.prereqs.filter((p) => earlier.has(p) && !done(all, course, p, cfg))
+  let need = course.concepts[at].prereqs.filter((p) => earlier.has(p))
+  if (!need.length) need = [course.concepts[at - 1].id]
+  return need.filter((p) => !assume?.has(p) && !done(all, course, p, cfg))
 }
 
-// Whether the contents may reveal a topic: it is the first, already started, or its prerequisites are cleared
-// (with none listed, the previous topic must be cleared).
+// Whether the contents may reveal a topic: the same gate as opening it.
 export function topicReached(all: Evidence[], course: Gate, conceptId: string, cfg: DepthConfig = DEFAULT_CONFIG): boolean {
-  const at = course.concepts.findIndex((k) => k.id === conceptId)
-  if (at <= 0 || all.some((e) => e.conceptId === conceptId)) return true
-  return course.concepts[at].prereqs.length ? unmetPrereqs(all, course, conceptId, cfg).length === 0 : done(all, course, course.concepts[at - 1].id, cfg)
+  return unmetPrereqs(all, course, conceptId, cfg).length === 0
+}
+
+// The first few concepts a placement check can walk through in order: each one opens only once the ones it needs have been cleared by the check.
+export function placementList(all: Evidence[], course: Gate, n = 3, cfg: DepthConfig = DEFAULT_CONFIG): { id: string }[] {
+  const out: { id: string }[] = []
+  const assume = new Set<string>()
+  for (const k of course.concepts) {
+    if (out.length >= n) break
+    if (unmetPrereqs(all, course, k.id, cfg, assume).length === 0) { out.push(k); assume.add(k.id) }
+  }
+  return out
 }
