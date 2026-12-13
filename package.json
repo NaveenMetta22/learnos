@@ -27,7 +27,7 @@
   "bugs": {
     "url": "https://github.com/NaveenMetta22/learnos/issues"
   },
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "predev": "node scripts/deps.mjs",
