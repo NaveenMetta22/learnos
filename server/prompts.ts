@@ -3,7 +3,7 @@ import { METHODS } from '../src/engine/methods.ts'
 // All prompts live here so they are versioned and auditable. Nothing about any
 // topic is hardcoded: the model builds everything from what the learner typed.
 // Field names, sentinel blocks (<<<MATERIAL, <<<RESEARCH, <<<WEB, <<<SOURCES, <<<OUTLINE) and output shapes are parsed by
-// server/api.ts, server/seal.ts, server/sources.ts, src/api.ts and scripts/golden-checks.ts: change them only together. See docs/PROMPTS.md.
+// server/api.ts, server/seal.ts, server/sources.ts, src/api.ts and scripts/golden-checks.ts: change them only together.
 
 export const PROMPT_VERSION = 'p23'
 
