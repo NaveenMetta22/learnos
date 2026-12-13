@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { Practical, Bridge, Depth, CardState, OutlineConcept, ConceptPack, Evidence, Diag, Intent, Item, Phase, Rung, Stroke, Worked, Ask, Clarification } from '../types.ts'
 import CheckThese, { Assumptions } from './CheckThese.tsx'
 import Scratchpad from './Scratchpad.tsx'
@@ -33,7 +33,6 @@ import { planFormulas, type FormulaModel, type OpenDrill } from '../engine/formu
 import { modelOrReason } from '../engine/playground.ts'
 import { splitParts } from '../engine/richparts.ts'
 import AboutLesson, { groundCounts } from './AboutLesson.tsx'
-import SourceChips from './SourceChips.tsx'
 import SourcesPanel from './SourcesPanel.tsx'
 import type { PartCite, Source } from '../types.ts'
 const ExplainBack = lazy(() => import('./ExplainBack.tsx')) // rarely opened: kept out of the first download
@@ -89,7 +88,7 @@ type Result = { ok: boolean; feedback?: string; afterwards?: string; reference?:
 // The working side of an idea: the formula, where it comes from, why it looks that way, what moves it, and one worked number.
 // Fading: the more you have shown, the less is handed over. The check here is practice only; it records nothing.
 // A fully worked solution: every step with its why, then the final answer written the way an exam expects.
-export function WorkedSolution({ w, n, chips }: { w: Worked; n: number; chips?: ReactNode }) {
+export function WorkedSolution({ w, n }: { w: Worked; n: number }) {
   return (
     <div className="example worked">
       <b>Worked solution{n > 0 ? ` ${n + 1}` : ''}</b>
@@ -99,7 +98,6 @@ export function WorkedSolution({ w, n, chips }: { w: Worked; n: number; chips?: 
       <p><b>Answer: </b><MathText text={w.answer} />{w.unit && !w.answer.includes(w.unit) ? <> <MathText text={unitMath(w.unit)} /></> : null}</p>
       <div className="writeas"><b>How to write it</b><p><MathText text={w.writeAs} /></p></div>
       {carrySteps(w) && <CarryPanel steps={carrySteps(w)!.computed} compute={(k, f) => carry(w, k, f)} />}
-      {chips}
     </div>
   )
 }
@@ -256,7 +254,6 @@ export default function ConceptCard(p: Props) {
     return () => { window.clearTimeout(t); matching.current = false }
   }, [p.pack?.id, p.pack?.matchedAt, !!p.pack?.grounded])
   const srcOn = !!p.pack?.grounded
-  const chipsFor = (part: string) => (srcOn ? <SourceChips cites={p.pack?.cites} sources={p.pack?.sources} part={part} /> : null)
   const I = p.initial
   const [rungNo, setRungNo] = useState<number | null>(I?.rung ?? null)
   const [phase, setPhase] = useState<Phase>(I?.phase ?? (p.evidence.some((e) => e.conceptId === p.conceptId) ? 'explain' : 'overview'))
@@ -713,15 +710,14 @@ export default function ConceptCard(p: Props) {
           )}
           {orig && rung.why && <p><b>Why this matters. </b>{rung.why}</p>}
           {(useHist && newest) || !diag || !showDiag || !diag.reteach || showOrig ? <ReadAloud text={useHist && newest ? newest.text : shownExplain} /> : null}
-          {useHist && newest ? <Versions now={newest} before={before} figures={rung.figures} legacy={rung.figure} /> : (!diag || !showDiag || !diag.reteach || showOrig) && <Rich text={shownExplain} figures={orig ? rung.figures : undefined} legacy={orig ? rung.figure : undefined} stems={openStems} after={orig && srcOn && shownExplain === rung.explanation ? (i) => <>{chipsFor(`r${rung.rung}.e${i}`)}{tryAfter(i)}</> : tryAfter} />}
+          {useHist && newest ? <Versions now={newest} before={before} figures={rung.figures} legacy={rung.figure} /> : (!diag || !showDiag || !diag.reteach || showOrig) && <Rich text={shownExplain} figures={orig ? rung.figures : undefined} legacy={orig ? rung.figure : undefined} stems={openStems} after={tryAfter} />}
           {rung.terms?.some((t) => t.term && t.plain) ? <details className="small"><summary>Words in this lesson</summary><ul className="plain">{rung.terms.filter((t) => t.term && t.plain).map((t) => <li key={t.term}><b>{t.term}</b>: <MathText text={t.plain} /></li>)}</ul></details> : null}
           {orig && <ConceptImages query={buildSourceQuery(p.sourceTerm || p.conceptTitle, p.intent.subject, p.intent.field)} concept={{ title: p.conceptTitle, term: p.sourceTerm }} course={{ courseTitle: p.intent.topic, subject: p.intent.subject, field: p.intent.field, level: p.intent.level }} />}
-          {orig && rung.worked?.map((w, i) => <WorkedSolution key={i} w={w} n={i} chips={chipsFor(`r${rung.rung}.w${i}`)} />)}
+          {orig && rung.worked?.map((w, i) => <WorkedSolution key={i} w={w} n={i} />)}
           {orig && rung.example && (
             <div className="example">
               <b>Think of it like this: </b>
               <MathText text={rung.example} />
-              {chipsFor(`r${rung.rung}.x`)}
             </div>
           )}
           {orig && (p.pack?.misconceptions ?? []).filter((m) => m.wrong && m.fix).slice(0, 2).length > 0 && (
@@ -737,7 +733,6 @@ export default function ConceptCard(p: Props) {
             </div>
           )}
           {explainText && <p className="muted small">Explained as: {explainText.style}</p>}
-          {rung.practical && chipsFor(`r${rung.rung}.k0`)}
           {rung.practical && <PracticalBlock p={rung.practical} tries={inlinePlan[1]} stage={fadeStage(p.evidence, p.conceptId, rung.rung)} open={rung.items.filter((it) => it.type === 'number' && !p.evidence.some((e) => e.itemId === it.id)).map((it) => it.prompt)} />}
           {rung.practical?.drill && <NumericDrill drill={rung.practical.drill} conceptId={p.conceptId} rung={rung.rung} evidence={p.evidence} onEvidence={p.onEvidence} />}
           {err && <p className="err">{err}</p>}

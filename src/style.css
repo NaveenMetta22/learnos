@@ -675,12 +675,7 @@ input[type='range'] { margin-inline: 0; max-width: 100%; }
 
 .pg-ends { display: flex; justify-content: space-between; }
 
-/* G4 sources: chips after a lesson part, the sources fold, bibliography. One colour, no emoji. */
-.srcchips { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); margin: var(--s2) 0; padding: 0; }
-.srcchips li { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1); }
-.srcchip { display: inline-block; border: 1px solid var(--edge); padding: var(--s1) var(--s2); font-size: var(--fs-sm); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
-.srcchip:hover, .srcchip:focus-visible { text-decoration: underline; }
-.srcchips-none { margin: var(--s2) 0; }
+/* G4 sources: the sources fold, bibliography. One colour, no emoji. */
 .srclist { list-style: none; padding: 0; margin: var(--s3) 0; }
 .srclist li { padding: var(--s2) 0; border-top: var(--rule); overflow-wrap: anywhere; }
 .srclist p { margin: 0; }
