@@ -1,39 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
-import type { ConceptPack, Course, PartCite, Source } from '../types.ts'
-import SourceChips from './SourceChips.tsx'
+import type { ConceptPack, Course, Source } from '../types.ts'
 import SourcesPanel from './SourcesPanel.tsx'
 
 const src = (o: Partial<Source> = {}): Source => ({ id: 'S1', key: 'openstax:1', provider: 'openstax', kind: 'textbook', title: 'Physics Volume 1', authors: ['A. Author'], year: 2020, publisher: 'OpenStax', url: 'https://openstax.org/p', licence: { code: 'CC BY', url: 'https://creativecommons.org/licenses/by/4.0/' }, score: 1, fetched: '2026-12-12', ...o })
-const cite = (o: Partial<PartCite> = {}): PartCite => ({ part: 'r0.e0', ids: ['S1'], how: 'writer', score: 0.6, ...o })
 // Network.tsx (inside Book) reads localStorage; Node's own localStorage getter shadows jsdom's, so use a plain stub like the other tests
 beforeEach(() => { const m = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
-
-describe('SourceChips', () => {
-  it('links to the source, shows licence and how it was matched', () => {
-    render(<SourceChips cites={[cite()]} sources={[src()]} part="r0.e0" />)
-    const a = screen.getByRole('link')
-    expect(a.getAttribute('href')).toBe('https://openstax.org/p')
-    expect(a.getAttribute('rel')).toBe('noopener noreferrer')
-    expect(a.getAttribute('target')).toBe('_blank')
-    expect(a.textContent).toContain('OpenStax')
-    expect(a.textContent).toContain('CC BY')
-    expect(screen.getByText(/used while writing/)).toBeTruthy()
-  })
-  it('says matched after writing', () => {
-    render(<SourceChips cites={[cite({ how: 'matched' })]} sources={[src()]} part="r0.e0" />)
-    expect(screen.getByText(/matched after writing/)).toBeTruthy()
-  })
-  it('says not yet matched without a verified cite', () => {
-    render(<SourceChips cites={[cite({ part: 'r0.e1' })]} sources={[src()]} part="r0.e0" />)
-    expect(screen.getByText('not yet matched to a source')).toBeTruthy()
-    cleanup()
-    render(<SourceChips cites={[cite({ ids: ['S9'] })]} sources={[src()]} part="r0.e0" />)
-    expect(screen.getByText('not yet matched to a source')).toBeTruthy()
-  })
-})
 
 describe('SourcesPanel', () => {
   it('lists licence, NC note and link-only providers', () => {

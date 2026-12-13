@@ -21,14 +21,10 @@ beforeEach(() => vi.clearAllMocks())
 afterEach(cleanup)
 
 describe('sources in the lesson', () => {
-  it('chips after the cited part, "not yet matched" after the other', () => {
+  it('no per-paragraph source labels in the lesson text', () => {
     mount(pack({ sources: [src], grounded: { parts: 2, cited: 1 }, matchedAt: 1, cites: [{ part: 'r0.e0', ids: ['S1'], how: 'writer', score: 0.5 }] }))
-    expect(screen.getAllByText(/OpenStax · Open Rates Book/).length).toBe(1)
-    expect(screen.getAllByText('not yet matched to a source').length).toBe(1)
-  })
-  it('an old lesson shows no chips', () => {
-    mount(pack())
     expect(screen.queryByText('not yet matched to a source')).toBeNull()
+    expect(screen.queryByText(/OpenStax · Open Rates Book/)).toBeNull()
   })
   it('the "Where this comes from" line says how many parts matched; old lessons keep the AI draft line', () => {
     mount(pack({ sources: [src], grounded: { parts: 2, cited: 1 }, matchedAt: 1, cites: [{ part: 'r0.e0', ids: ['S1'], how: 'writer', score: 0.5 }] }))
