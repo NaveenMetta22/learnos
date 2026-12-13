@@ -70,6 +70,9 @@ const stripMark = (o: string) => o
   .replace(/^[\s*]+|[\s*]+$/g, '').replace(/\s+/g, ' ').trim()
 const strs = (v: unknown) => (Array.isArray(v) ? v.map((x) => str(x)).filter(Boolean) : [])
 
+// An option that depends on the others' order or letters must stay where the writer put it.
+const pointsAtOthers = (o: string) => /\b(above|below|previous|following)\b|\b(both|all|none|neither)\s+of\b|\b(both|all)\s+(a|b|c|d)\b|\b(option|choice|answer)s?\s+[a-e]\b|\b[a-e]\s+(and|&|or)\s+[a-e]\b|^\s*[a-e][).:]\s/i.test(o)
+
 // Same checks the browser used to do on a model-written item, then the leak filter on hints, then the key is taken out.
 export function sealItem(raw: any): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object') return null
@@ -102,7 +105,12 @@ export function sealItem(raw: any): Record<string, unknown> | null {
     const why = why0.length === options0.length ? keep.map((i) => why0[i]) : []
     const hasCorrectDup = options0.some((o, i) => i !== ci0 && nk(o) === nk(options0[ci0]))
     if (hasCorrectDup) return null // the correct option was written twice: which one was meant is ambiguous
-    item = { ...base, type: 'mcq', options, correctIndex: ci, ...(why.length === options.length ? { optionWhy: why } : {}) } // key store only; the public projection below never lists it
+    // The AI writes the right answer first almost every time, so the choices are mixed here and the key moves with them.
+    // Picture questions (letters or routes) and options that point at each other ("all of the above", "A and B") keep their order.
+    // LEARNOS_KEEP_ORDER=1 turns the mixing off (tests that read the key by position).
+    const order = options.map((_, i) => i)
+    if (process.env.LEARNOS_KEEP_ORDER !== '1' && !fig && raw.trace == null && !options.some(pointsAtOthers)) for (let i = order.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [order[i], order[j]] = [order[j], order[i]] }
+    item = { ...base, type: 'mcq', options: order.map((i) => options[i]), correctIndex: order.indexOf(ci), ...(why.length === options.length ? { optionWhy: order.map((i) => why[i]) } : {}) } // key store only; the public projection below never lists it
   } else if (t === 'number') {
     const n = Number(raw.answerNumber)
     if (raw.answerNumber === null || raw.answerNumber === '' || !Number.isFinite(n)) return null
