@@ -1,4 +1,4 @@
-// Security probes against a RUNNING local learnos server (fake AI recommended: see docs/RELEASE-CHECK.md).
+// Security probes against a RUNNING local learnos server (fake AI recommended).
 // Usage: node scripts/qa/probe.mjs --base http://localhost:8787 [--metrics-token TOKEN] [--tablet http://127.0.0.1:PORT --owner 123456 --guest 654321]
 // --tablet is a test harness that honours an x-fake-ip header (a real tablet server only sees the real source address).
 // WARNING: the key test ADDS a fake key to the server's key store and removes it again. Use a scratch server, not your real one.

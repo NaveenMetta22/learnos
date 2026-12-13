@@ -40,7 +40,7 @@ try {
 const has = (k) => !!(env[k] || process.env[k])
 const found = [['Gemini', 'GEMINI_API_KEY'], ['OpenRouter', 'OPENROUTER_API_KEY'], ['NVIDIA', 'NVIDIA_API_KEY'], ['Other provider', 'CUSTOM_API_KEY']].filter(([, k]) => has(k)).map(([n]) => n)
 if (found.length) ok(`model keys set for: ${found.join(', ')}`)
-else no('no model key yet', 'open the app and paste one in Settings (see docs/PROVIDERS.md)')
+else no('no model key yet', 'open the app and paste one in Settings')
 if (has('SEARCH_API_KEY')) ok('web search key is set'); else info('no web search key (optional)')
 
 const dir = path.resolve(process.env.LEARNOS_DATA_DIR || path.join(root, 'data'))

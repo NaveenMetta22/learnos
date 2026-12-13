@@ -13,7 +13,7 @@ import { getTiers, setBilling, DATA_USE, SOURCE_TEXT, type TierRow } from '../ti
 
 interface Keys { gemini: string[]; geminiStrong?: string; openrouter: { key: string; model: string; strong?: string } | null; nvidia: { key: string; model: string; strong?: string } | null; custom?: { key: string; base?: string; host?: string; model: string; strong?: string } | null; search?: { provider: string; key: string } | null }
 type Prov = 'gemini' | 'openrouter' | 'nvidia' | 'custom'
-// Base addresses and key pages come from each vendor's own docs (see docs/PROVIDERS.md for which were checked).
+// Base addresses and key pages come from each vendor's own docs.
 const PRESETS = [
   { id: 'openai', name: 'OpenAI', base: 'https://api.openai.com/v1', keys: 'https://platform.openai.com/api-keys' },
   { id: 'moonshot', name: 'Moonshot / Kimi', base: 'https://api.moonshot.ai/v1', keys: 'https://platform.kimi.ai/console/api-keys' },
