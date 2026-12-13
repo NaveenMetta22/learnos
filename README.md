@@ -1,3 +1,21 @@
+<p align="center">
+  <img src="docs/banner.svg" alt="learnos: learn anything, one small step at a time" width="100%">
+</p>
+
+<p align="center">
+  <b>Type a topic. Get a course built for you. Learn it step by step, on your own computer.</b>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-1b1a17"></a>
+  <img alt="Node 24 LTS" src="https://img.shields.io/badge/node-24%20LTS-1b1a17">
+  <img alt="No account" src="https://img.shields.io/badge/account-none-1b1a17">
+  <img alt="Your data stays with you" src="https://img.shields.io/badge/data-stays%20on%20your%20device-1b1a17">
+  <img alt="English only" src="https://img.shields.io/badge/language-English-1b1a17">
+</p>
+
+---
+
 # learnos
 
 Type any topic. learnos builds a course for it, live, and teaches it one small step at a time. It runs on your own computer and your learning data stays on your device.
