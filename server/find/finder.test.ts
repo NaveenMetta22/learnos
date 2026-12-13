@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLimiter } from './limiter.ts'
-import { dedupe, findForConcept, findForCourse, formatForWriter, plain } from './finder.ts'
+import { dedupe, tiered, findForConcept, findForCourse, formatForWriter, plain } from './finder.ts'
 import { NOW, fixJson, fixture } from './fx.ts'
 import type { Adapter, Source } from './types.ts'
 
@@ -105,5 +105,15 @@ describe('writer lines', () => {
     expect(out.split('\n')).toHaveLength(2)
     expect(out.length).toBeLessThanOrEqual(1800)
     expect(plain('a ]] b [S9] c')).toBe('a b c')
+  })
+})
+
+describe('tiered', () => {
+  it('strips extract for link, badges the rest', () => {
+    const out = tiered([src({ url: 'https://ocw.mit.edu/c', title: 'Course' }), src({ url: 'https://nih.gov/a', provider: 'x' })])
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ title: 'Course', url: 'https://ocw.mit.edu/c', tier: 2 })
+    expect(out[0].extract).toBeUndefined()
+    expect(out[1]).toMatchObject({ tier: 1, badge: 'government' })
   })
 })

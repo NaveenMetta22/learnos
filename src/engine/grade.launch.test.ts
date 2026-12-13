@@ -209,3 +209,21 @@ describe('hardening (review fixes)', () => {
     expect(gradeNumber(b, '5000000')).toBe(false)
   })
 })
+
+describe('false accepts (review fixes)', () => {
+  const it4 = { answerNumber: 4 } as Item
+  it('a second number makes the answer unreadable', () => {
+    expect(gradeNumber(it4, '4 or 5')).toBe(false)
+    expect(gradeNumber({ answerNumber: 2 } as Item, '2 x 3')).toBe(false)
+    expect(gradeNumber({ answerNumber: 2 } as Item, '2 x3')).toBe(false)
+    expect(parseNumber('4 or 5')).toBeNull()
+    expect(parseNumber('9.8 m/s^2')).toBe(9.8)
+    expect(parseNumber('5 kg/m3')).toBe(5)
+  })
+  it('percent: 0.25% is 0.0025, 25% is 25 or 0.25', () => {
+    expect(gradeNumber({ answerNumber: 0.25 } as Item, '0.25%')).toBe(false)
+    expect(gradeNumber({ answerNumber: 0.0025 } as Item, '0.25%')).toBe(true)
+    expect(gradeNumber({ answerNumber: 0.25 } as Item, '25%')).toBe(true)
+    expect(gradeNumber({ answerNumber: 25 } as Item, '25%')).toBe(true)
+  })
+})

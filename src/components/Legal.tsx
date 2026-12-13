@@ -50,7 +50,7 @@ export default function Legal() {
       <p>On your own computer, API keys you add are saved in a file on the computer that runs the server and are not sent to the browser. In hosted mode, keys stay in your browser and are sent as request headers with your own requests; the server keeps none.</p>
 
       <h2>Contact</h2>
-      <p>Open an issue at https://github.com/NaveenMetta22/learnos/issues. For security problems use "Report a vulnerability" on the same repository.</p>
+      <p>Open an issue at https://github.com/mettanaveen/learnos/issues. For security problems use "Report a vulnerability" on the same repository.</p>
     </main></div>
   )
 }

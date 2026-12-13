@@ -81,13 +81,16 @@ function abstractOf(inv: Record<string, number[]> | null | undefined): string {
   return words.filter(Boolean).join(' ').replace(/([.!?])BR\b/g, '$1 ').replace(/\bBR\b/g, ' ').replace(/<\/?[a-z][^>]*>/gi, ' ')
 }
 
+import { firstSentence } from './find/licence.ts'
+export { firstSentence }
+
 async function openalexQuery(query: string, sort: string, extra: string, group: Paper['group'], n: number, byTitle: boolean): Promise<Paper[]> {
   const select = 'id,title,authorships,publication_year,cited_by_count,abstract_inverted_index,doi,primary_location,open_access'
   const clean = query.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim()
   const where = byTitle ? `title.search:${clean},` : ''
   const url =
     `https://api.openalex.org/works?${byTitle ? '' : `search=${encodeURIComponent(clean)}&`}` +
-    `filter=${encodeURIComponent(where + 'has_abstract:true,type:article' + extra).replace(/%2C/g, ',').replace(/%3A/g, ':')}&sort=${sort}&per-page=${n}&select=${select}`
+    `filter=${encodeURIComponent(where + 'has_abstract:true,is_retracted:false,type:article' + extra).replace(/%2C/g, ',').replace(/%3A/g, ':')}&sort=${sort}&per-page=${n}&select=${select}`
   const j = await getJson(url)
   return ((j.results ?? []) as any[]).map((w) => ({
     title: tidy(String(w.title ?? 'Untitled'), 200),
@@ -95,7 +98,7 @@ async function openalexQuery(query: string, sort: string, extra: string, group: 
     year: typeof w.publication_year === 'number' ? w.publication_year : null,
     cited: Number(w.cited_by_count ?? 0),
     venue: String(w.primary_location?.source?.display_name ?? ''),
-    abstract: tidy(abstractOf(w.abstract_inverted_index), 900),
+    abstract: firstSentence(abstractOf(w.abstract_inverted_index)),
     url: String(w.doi ?? w.id),
     open: !!w.open_access?.is_oa,
     group,

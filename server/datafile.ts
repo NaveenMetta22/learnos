@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { applyTombstones, isTombstone, pruneTombstones } from '../src/merge.ts'
+import { applyTombstones, isTombstone, pruneTombstones, stampOf } from '../src/merge.ts'
 
 // Local mode only: one snapshot of the learner's data (the same JSON as the in-app backup, no API keys) kept in a file on this computer.
 export const DATA_MAX = 50 * 1024 * 1024
@@ -51,16 +51,51 @@ function commit(rest: Record<string, unknown>, savedBy: string, backupGapMs: num
   return { savedAt, bytes }
 }
 
+// Erase marker: "Erase all my data" leaves learnos-data.erased.json ({ erasedAt }) so another device cannot bring the erased data back.
+// A plain snapshot or patch whose rows are all older than erasedAt is refused (409 ERASED) unless the client says it keeps them on purpose (keepErased).
+export const erasedFile = () => path.join(dataDir(), 'learnos-data.erased.json')
+export function erasedAt(): number { try { const n = JSON.parse(fs.readFileSync(erasedFile(), 'utf8')).erasedAt; return typeof n === 'number' && Number.isFinite(n) ? n : 0 } catch { return 0 } }
+const ERASED_MSG = 'This computer\'s copy was erased from another device.'
+function newestStamp(tables: unknown): number | null { // null when there are no rows at all (nothing to bring back)
+  if (!tables || typeof tables !== 'object') return null
+  let max: number | null = null
+  for (const list of Object.values(tables as Record<string, unknown>)) if (Array.isArray(list)) for (const r of list) {
+    if (!r || typeof r !== 'object') continue
+    const v = Math.max(stampOf(r as any), Number((r as any).deletedAt) || 0)
+    max = max === null ? v : Math.max(max, v)
+  }
+  return max
+}
+function checkErased(newest: number | null): void {
+  const at = erasedAt()
+  if (at && newest !== null && newest < at) throw err(409, 'ERASED', ERASED_MSG, { erasedAt: at })
+}
+
+// A row or tombstone stamped later than server now + SKEW_MS (a fast device clock) is clamped to server now, so it cannot beat later honest edits. Plain snapshots only.
+export const SKEW_MS = 60_000
+function clampStamps(tables: unknown): void {
+  if (!isObj(tables)) return
+  const now = Date.now()
+  for (const list of Object.values(tables)) {
+    if (!Array.isArray(list)) continue
+    for (const r of list) {
+      if (!isObj(r)) continue
+      for (const k of ['updatedAt', 'deletedAt']) if (typeof r[k] === 'number' && r[k] > now + SKEW_MS) r[k] = now
+    }
+  }
+}
+
 // `base` is the savedAt the client last saw. If the copy on disk was saved since, by another device, nothing is written (409 CONFLICT): the client pulls, merges and tries again.
 export function saveSnapshot(snap: unknown, opts: { base?: string; backupGapMs?: number } = {}): { savedAt: string; bytes: number } {
   if (!isSnap(snap)) throw err(400, 'BAD_SNAPSHOT', 'Not a LearnOS snapshot.')
-  const { device, allowPlain, base: bodyBase, ...rest } = snap as Record<string, unknown>
+  const { device, allowPlain, keepErased, base: bodyBase, ...rest } = snap as Record<string, unknown>
   // Tombstones (deleted courses) of a plain snapshot: shape-checked, then capped (newest 5000, nothing older than a year). A snapshot without any is fine.
   const tb = !isEnvelope(snap) ? (rest.tables as Record<string, unknown>).tombstones : undefined
   if (tb !== undefined) {
     if (!Array.isArray(tb) || !tb.every(isTombstone)) throw err(400, 'BAD_SNAPSHOT', 'The deleted-course list is damaged.')
     rest.tables = { ...(rest.tables as object), tombstones: pruneTombstones(tb) }
   }
+  if (!isEnvelope(snap)) { clampStamps(rest.tables); if (keepErased !== true) checkErased(newestStamp(rest.tables)); else try { fs.rmSync(erasedFile(), { force: true }) } catch { /* ignore */ } }
   // An encrypted copy is only ever replaced by plain content when the client says so (turning protection off).
   if (!isEnvelope(snap) && allowPlain !== true && isEnvelope(loadSnapshot()?.snapshot)) throw err(409, 'WOULD_UNPROTECT', 'The saved copy is protected, so it was not replaced with an unprotected one. Unlock protection and save again.')
   const savedBy = typeof device === 'string' ? device.replace(/[^\w-]/g, '').slice(0, 40) : ''
@@ -79,6 +114,7 @@ const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'obj
 const VIEWS = new Set(['home', 'book', 'mixed', 'field', 'course', 'concept'])
 export function patchSnapshot(patch: unknown, opts: { backupGapMs?: number } = {}): { savedAt: string; bytes: number; synced?: boolean } {
   if (!isObj(patch) || Buffer.byteLength(JSON.stringify(patch)) > PATCH_MAX) throw err(413, 'TOO_BIG', 'Update too large.')
+  checkErased(newestStamp({ a: [...(Array.isArray(patch.progress) ? patch.progress : []), ...(isObj(patch.resume) ? [patch.resume] : []), ...(Array.isArray(patch.tombstones) ? patch.tombstones : [])] }))
   const cur = loadSnapshot()
   if (!cur) throw err(409, 'NO_SNAPSHOT', 'There is no saved copy to update yet.')
   if (isEnvelope(cur.snapshot)) throw err(409, 'PROTECTED', 'The saved copy is protected; it is updated by the normal save.')
@@ -116,6 +152,7 @@ export function patchSnapshot(patch: unknown, opts: { backupGapMs?: number } = {
     const str = (x: unknown) => (typeof x === 'string' && x.length < 200 ? x : undefined)
     upsert('meta', 'key', { key: 'resume', value: { courseId: str(v.courseId), conceptId: str(v.conceptId), field: str(v.field), ...(typeof v.view === 'string' && VIEWS.has(v.view) ? { view: v.view } : {}), ...(typeof v.tab === 'string' && v.tab.length <= 20 && /^[a-z]+$/.test(v.tab) ? { tab: v.tab } : {}), ...(typeof v.settings === 'boolean' ? { settings: v.settings } : {}), at: typeof v.at === 'number' ? v.at : rs.updatedAt }, updatedAt: rs.updatedAt })
   }
+  clampStamps(tables)
   if (!changed) return { savedAt: cur.savedAt, bytes: 0 }
   const device = typeof patch.device === 'string' ? patch.device.replace(/[^\w-]/g, '').slice(0, 40) : ''
   // Only a device that had seen the latest copy becomes its author. If another device saved in between, the author is left blank, so both devices pull and merge next time.
@@ -152,6 +189,7 @@ export function eraseSnapshot(): { erased: number } {
   const rm = (p: string) => { try { fs.rmSync(p, { force: true }); erased++ } catch { /* already gone */ } }
   for (const p of [dataFile(), dataFile() + '.bak', metaFile()]) if (fs.existsSync(p)) rm(p)
   try { for (const n of fs.readdirSync(backupDir())) if (/^learnos-data-.*\.json$/.test(n)) rm(path.join(backupDir(), n)) } catch { /* no backups folder */ }
+  try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(erasedFile(), JSON.stringify({ erasedAt: Date.now() })) } catch { /* the erase itself still happened */ }
   return { erased }
 }
 

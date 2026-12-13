@@ -25,6 +25,7 @@ describe('adapters', () => {
     const env = envWith('openalex.json')
     const r = await A.openalex('entropy', env)
     expect(env.urls[0]).toContain('filter=is_oa:true')
+    expect(env.urls[0]).toContain('is_retracted:false')
     expect(env.urls[0]).not.toContain('api_key')
     expect(env.headers[0]['user-agent']).toBe(UA)
     expect(r[0]).toMatchObject({ key: 'openalex:W111', kind: 'paper', licence: { code: 'CC BY' }, url: 'https://example.org/entropy-paper', pdfUrl: 'https://example.org/entropy.pdf', year: 2019, doi: '10.1234/entropy.1' })
@@ -136,7 +137,7 @@ describe('licence gate', () => {
 describe('link-only providers', () => {
   it('builds encoded search urls and nothing else', () => {
     const l = linkOnlyUrls('entropy & heat')
-    expect(l.map((x) => x.provider)).toEqual(['libretexts', 'oapen', 'doab', 'researchgate', 'gutenberg', 'ocw', 'googlebooks'])
+    expect(l.map((x) => x.provider)).toEqual(['libretexts', 'oapen', 'doab', 'researchgate', 'gutenberg', 'ocw', 'googlebooks', 'wiktionary'])
     expect(l.every((x) => x.url.startsWith('https://') && x.url.includes('entropy%20%26%20heat'))).toBe(true)
   })
 })

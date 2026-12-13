@@ -3,7 +3,7 @@ import { linkOnlyUrls } from '../engine/linkonly.ts'
 import { isNonCommercial, licenceLabel } from './SourceChips.tsx'
 
 const KIND: Record<Source['kind'], string> = { textbook: 'textbook', 'oa-book': 'open book', paper: 'paper', 'course-page': 'course page', encyclopedia: 'encyclopedia', 'book-record': 'book record' }
-export const kindLabel = (s: Source): string => KIND[s.kind] ?? s.kind
+export const kindLabel = (s: Source): string => s.badge || (KIND[s.kind] ?? s.kind)
 
 // One attribution line (CC BY and CC BY-SA require credit): authors, year, title, publisher, licence, link.
 export function attributionLine(s: Source): string {
@@ -32,6 +32,7 @@ export default function SourcesPanel({ sources, groundShare, query, linkOnly = t
               {s.licence.url ? <a href={s.licence.url} target="_blank" rel="noopener noreferrer">{licenceLabel(s)}</a> : licenceLabel(s)}
               {isNonCommercial(s) && <> (non-commercial licence)</>}
             </p>
+            {s.url && <p className="small"><a href={`https://web.archive.org/web/2/${encodeURIComponent(s.url)}`} target="_blank" rel="noopener noreferrer">Archived copy</a></p>}
           </li>
         ))}
       </ul>

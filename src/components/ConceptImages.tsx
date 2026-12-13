@@ -17,7 +17,7 @@ export default function ConceptImages({ query, concept, course }: { query: strin
     <>
       {imgs.map((i) => (
         <figure key={i.thumbUrl} className="concept-img">
-          <img src={i.thumbUrl} alt={i.title} loading="lazy" style={{ maxWidth: '100%', height: 'auto', maxHeight: '20rem' }} />
+          <img src={i.thumbUrl} alt={i.title} loading="lazy" referrerPolicy="no-referrer" style={{ maxWidth: '100%', height: 'auto', maxHeight: '20rem' }} />
           <figcaption className="muted small">
             <a href={i.pageUrl} target="_blank" rel="noreferrer noopener">Image: {i.author}</a>,{' '}
             {i.licenceUrl && okUrl(i.licenceUrl) ? <a href={i.licenceUrl} target="_blank" rel="noreferrer noopener">{i.licence}</a> : i.licence}, Wikimedia Commons

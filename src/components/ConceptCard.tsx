@@ -23,11 +23,15 @@ import { sessionId } from '../store.ts'
 import { formatNumber } from '../engine/numerical.ts'
 import NumericDrill from './NumericDrill.tsx'
 import ConceptImages from './ConceptImages.tsx'
+import ReadAloud from './ReadAloud.tsx'
 import { saveReport } from '../reports.ts'
 import { loadProfile } from '../profile.ts'
 import { loadTokenPrefs } from '../keys.ts'
 import Formula from './Formula.tsx'
-import Playground from './Playground.tsx'
+import Playground, { FormulaPlay } from './Playground.tsx'
+import { planFormulas, type FormulaModel, type OpenDrill } from '../engine/formulaplay.ts'
+import { modelOrReason } from '../engine/playground.ts'
+import { splitParts } from '../engine/richparts.ts'
 import AboutLesson, { groundCounts } from './AboutLesson.tsx'
 import SourceChips from './SourceChips.tsx'
 import SourcesPanel from './SourcesPanel.tsx'
@@ -91,7 +95,7 @@ export function WorkedSolution({ w, n, chips }: { w: Worked; n: number; chips?: 
       <b>Worked solution{n > 0 ? ` ${n + 1}` : ''}</b>
       <p><MathText text={w.problem} /></p>
       {w.figure && <Figure figure={w.figure} />}
-      <ol className="derive">{w.steps.map((x, i) => (<li key={i}><MathText text={x.do} />{x.why && <div className="muted small">Why: <MathText text={x.why} /></div>}</li>))}</ol>
+      <ol className="derive">{w.steps.map((x, i) => (<li key={i}><MathText text={x.do} />{x.unchecked && <span className="muted small"> (not checked by the app)</span>}{x.why && <div className="muted small">Why: <MathText text={x.why} /></div>}</li>))}</ol>
       <p><b>Answer: </b><MathText text={w.answer} />{w.unit && !w.answer.includes(w.unit) ? <> <MathText text={unitMath(w.unit)} /></> : null}</p>
       <div className="writeas"><b>How to write it</b><p><MathText text={w.writeAs} /></p></div>
       {carrySteps(w) && <CarryPanel steps={carrySteps(w)!.computed} compute={(k, f) => carry(w, k, f)} />}
@@ -125,7 +129,12 @@ function WorkedExample({ ex, stage }: { ex: NonNullable<Practical['example']>; s
   )
 }
 
-function PracticalBlock({ p, stage = 'full', open = [] }: { p: Practical; stage?: 'full' | 'partial' | 'alone'; open?: string[] }) {
+// A collapsed "Try it" under a formula written in the lesson text; never inside the text itself.
+function TryIt({ model, stems }: { model: FormulaModel; stems: string[] }) {
+  return <FormulaPlay model={model} unit="" stems={stems} summary="Try it" intro="Move the sliders to see what each input does to this formula." />
+}
+
+function PracticalBlock({ p, stage = 'full', open = [], tries }: { p: Practical; stage?: 'full' | 'partial' | 'alone'; open?: string[]; tries?: Map<number, FormulaModel> }) {
   return (
     <div className="practical">
       <details open>
@@ -141,7 +150,7 @@ function PracticalBlock({ p, stage = 'full', open = [] }: { p: Practical; stage?
       {p.derivation.length > 0 && (
         <details>
           <summary>Where it comes from</summary>
-          <ol className="derive">{p.derivation.map((d, i) => (<li key={i}><MathText text={d} /></li>))}</ol>
+          <ol className="derive">{p.derivation.map((d, i) => (<li key={i}><MathText text={d} />{tries?.get(i) && <TryIt model={tries.get(i)!} stems={open} />}</li>))}</ol>
         </details>
       )}
       {p.why && (
@@ -424,6 +433,14 @@ export default function ConceptCard(p: Props) {
   const attempts: Attempt[] = p.evidence.filter((e) => e.conceptId === p.conceptId && e.rung === rung.rung).sort((a, b) => a.at - b.at).slice(-8).flatMap((e) => { const it = wrongOf(e); return it?.keyId ? [{ itemId: it.keyId, prompt: it.prompt, learnerAnswer: e.answer ?? '', correct: e.correct, hints: e.hintsUsed }] : [] })
   const weak: Weak = { focus: diag?.focus ?? [], wrong: attempts.filter((a) => !a.correct).map((a) => ({ prompt: a.prompt, learnerAnswer: a.learnerAnswer })) }
   const openStems = items.filter((i) => !p.evidence.some((e) => e.itemId === i.id)).map((i) => i.prompt) // the open questions' texts: a figure's readout is masked when it would give one away
+  const inlinePlan = (() => { // "Try it" sliders for display formulas in the explanation, then the derivation: 3 per lesson, none that would reveal an open drill
+    const pr = rung.practical, d = pr?.drill
+    const drills: OpenDrill[] = d ? [{ expr: d.expr, vars: d.vars, answered: p.evidence.some((e) => e.itemId.startsWith(`num:${p.conceptId}:${rung.rung}:`)) }] : []
+    const mm = pr ? modelOrReason(pr) : null
+    const main = mm && 'model' in mm ? { expr: mm.model.expr, vars: Object.fromEntries(mm.model.params.map((q) => [q.sym, { min: q.min, max: q.max, step: q.step }])) } : undefined
+    return planFormulas([splitParts(shownExplain), pr?.derivation ?? []], pr, drills, [pr?.latex ?? '', pr?.formula ?? ''].filter(Boolean), main)
+  })()
+  const tryAfter = (i: number) => { const m = inlinePlan[0].get(i); return m ? <TryIt model={m} stems={openStems} /> : null }
   const seenPrompts = items.map((i) => i.prompt) // every question of this rung so far, so nothing earlier comes back
 
   const openIds = (answered: Set<string>) => items.flatMap((i) => (i.keyId && !answered.has(i.keyId) && !taughtThrough.has(i.keyId) ? [i.keyId] : [])) // the rung's questions not yet answered right: the server checks new text against their keys
@@ -695,7 +712,8 @@ export default function ConceptCard(p: Props) {
             </div>
           )}
           {orig && rung.why && <p><b>Why this matters. </b>{rung.why}</p>}
-          {useHist && newest ? <Versions now={newest} before={before} figures={rung.figures} legacy={rung.figure} /> : (!diag || !showDiag || !diag.reteach || showOrig) && <Rich text={shownExplain} figures={orig ? rung.figures : undefined} legacy={orig ? rung.figure : undefined} stems={openStems} after={orig && srcOn && shownExplain === rung.explanation ? (i) => chipsFor(`r${rung.rung}.e${i}`) : undefined} />}
+          {(useHist && newest) || !diag || !showDiag || !diag.reteach || showOrig ? <ReadAloud text={useHist && newest ? newest.text : shownExplain} /> : null}
+          {useHist && newest ? <Versions now={newest} before={before} figures={rung.figures} legacy={rung.figure} /> : (!diag || !showDiag || !diag.reteach || showOrig) && <Rich text={shownExplain} figures={orig ? rung.figures : undefined} legacy={orig ? rung.figure : undefined} stems={openStems} after={orig && srcOn && shownExplain === rung.explanation ? (i) => <>{chipsFor(`r${rung.rung}.e${i}`)}{tryAfter(i)}</> : tryAfter} />}
           {rung.terms?.some((t) => t.term && t.plain) ? <details className="small"><summary>Words in this lesson</summary><ul className="plain">{rung.terms.filter((t) => t.term && t.plain).map((t) => <li key={t.term}><b>{t.term}</b>: <MathText text={t.plain} /></li>)}</ul></details> : null}
           {orig && <ConceptImages query={buildSourceQuery(p.sourceTerm || p.conceptTitle, p.intent.subject, p.intent.field)} concept={{ title: p.conceptTitle, term: p.sourceTerm }} course={{ courseTitle: p.intent.topic, subject: p.intent.subject, field: p.intent.field, level: p.intent.level }} />}
           {orig && rung.worked?.map((w, i) => <WorkedSolution key={i} w={w} n={i} chips={chipsFor(`r${rung.rung}.w${i}`)} />)}
@@ -720,7 +738,7 @@ export default function ConceptCard(p: Props) {
           )}
           {explainText && <p className="muted small">Explained as: {explainText.style}</p>}
           {rung.practical && chipsFor(`r${rung.rung}.k0`)}
-          {rung.practical && <PracticalBlock p={rung.practical} stage={fadeStage(p.evidence, p.conceptId, rung.rung)} open={rung.items.filter((it) => it.type === 'number' && !p.evidence.some((e) => e.itemId === it.id)).map((it) => it.prompt)} />}
+          {rung.practical && <PracticalBlock p={rung.practical} tries={inlinePlan[1]} stage={fadeStage(p.evidence, p.conceptId, rung.rung)} open={rung.items.filter((it) => it.type === 'number' && !p.evidence.some((e) => e.itemId === it.id)).map((it) => it.prompt)} />}
           {rung.practical?.drill && <NumericDrill drill={rung.practical.drill} conceptId={p.conceptId} rung={rung.rung} evidence={p.evidence} onEvidence={p.onEvidence} />}
           {err && <p className="err">{err}</p>}
           <div className="row">

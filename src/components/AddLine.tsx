@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useEffect } from 'react'
 import type { Ask, Clarification, Course, Depth, Outline } from '../types.ts'
 import { DEPTHS } from '../engine/levels.ts'
-import { ApiError, findSyllabus, getOutline, readSyllabus, type Candidate } from '../api.ts'
+import { ApiError, findSyllabus, readUrl, getOutline, readSyllabus, type Candidate } from '../api.ts'
 import AskPanel from './AskPanel.tsx'
 import { parseDate, type Syllabus as WireSyllabus } from '../engine/intake.ts'
 import { compactForPlan, type Packed } from '../engine/compact.ts'
@@ -14,6 +14,8 @@ import { toClarifications } from '../engine/syllabusmap.ts'
 import { isList, splitTopics } from '../engine/topics.ts'
 const MATERIAL_CAP = 12000 // what the server accepts; the readers live in material.ts, loaded on first use
 const MAX_FILE = 20_000_000
+const MAX_LINK = 2000 // URLs are never cut shorter than this
+const isLink = (t: string) => /^https?:\/\/\S+$/i.test(t)
 
 interface Props {
   courses: Course[]
@@ -22,6 +24,8 @@ interface Props {
   onNewCourse: (query: string, outline: Outline, depth?: Depth, extra?: { clarifications?: Clarification[] }) => void
   onAddToCourse: (course: Course, title: string) => void
   onAddMany?: (course: Course, titles: string[]) => void
+  // inside a course: a link or files are read into outline text and handed to the compare flow, which adds only the missing topics
+  onCompareText?: (course: Course, text: string) => void
   starters?: boolean // first-run: three plain starting points above the box
 }
 
@@ -32,7 +36,7 @@ type Last = { query: string; typed?: string; depth: Depth | ''; material?: strin
 type Prog = { file: string; page: number; pages: number; fileIndex: number; files: number }
 const nf = (n: number) => n.toLocaleString('en-US')
 
-export default function AddLine({ courses, target, onNewCourse, onAddToCourse, onAddMany, starters }: Props) {
+export default function AddLine({ courses, target, onNewCourse, onAddToCourse, onAddMany, onCompareText, starters }: Props) {
   const [q, setQ] = useState('')
   const [depth, setDepth] = useState<Depth | ''>('')
   const [material, setMaterial] = useState('')
@@ -102,6 +106,24 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
     }
   }
 
+  // Inside a course: read the link or files, keep only the outline, and open the compare flow for this course.
+  async function compareSource(o: { link?: string; files?: File[] }) {
+    setErr(''); setBusy(true)
+    const ac = new AbortController()
+    abort.current = ac
+    try {
+      let text = ''
+      if (o.link) text = (await readUrl(o.link.slice(0, MAX_LINK))).text
+      else if (o.files?.length) { const packed = await compactForPlan(o.files, { signal: ac.signal, onProgress: (p) => setProg(p) }); text = packed.text; if (!text) throw new Error(packed.note) }
+      text = (text ?? '').trim().slice(0, 8000)
+      if (!text) throw new Error('No text was found there.')
+      onCompareText!(target!, text)
+      setQ('')
+    } catch (e: any) {
+      setErr(ac.signal.aborted ? 'Reading stopped.' : e?.message || 'Could not read that. Check the link or the files.')
+    } finally { setProg(null); setBusy(false) }
+  }
+
   // One box: a course name, a link to the course page, or files. Everything else is read from them.
   async function startCourse(o?: { text: string; files: File[] }) {
     const text = (o ? o.text : cname).trim()
@@ -113,7 +135,7 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
     const ac = new AbortController()
     abort.current = ac
     try {
-      const link = /^https?:\/\/\S+$/i.test(text) ? text.slice(0, 300) : ''
+      const link = isLink(text) ? text.slice(0, MAX_LINK) : ''
       const exam = cexam ? parseDate(cexam) : null
       if (files.length && !prov.current) prov.current = `intake-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
       const packed = files.length ? await compactForPlan(files, { courseId: prov.current, signal: ac.signal, onProgress: (p) => setProg(p) }) : { text: '', note: '', modules: [] }
@@ -184,6 +206,11 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
     setErr('')
     setClar(null)
     setPending(null)
+    if (target && onCompareText && isLink(t)) return void compareSource({ link: t })
+    if (target && isLink(t)) { // a link inside a course is a source, not a topic title: the course-link flow
+      setCname(t.slice(0, MAX_LINK)); setCfiles([]); dropProv(); setStep('intake'); setQ('')
+      return void startCourse({ text: t, files: [] })
+    }
     if (target) {
       const many = splitTopics(t).topics
       if (many.length >= 3 && onAddMany) onAddMany(target, many) // a pasted list adds every topic, not one long title
@@ -191,8 +218,8 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
       setQ('')
       return
     }
-    if (/^https?:\/\/\S+$/i.test(t)) { // a link in the one box: the course-link flow
-      setCname(t.slice(0, 300)); setCfiles([]); dropProv(); setStep('intake'); setQ('')
+    if (isLink(t)) { // a link in the one box: the course-link flow
+      setCname(t.slice(0, MAX_LINK)); setCfiles([]); dropProv(); setStep('intake'); setQ('')
       return void startCourse({ text: t, files: [] })
     }
     const listy = isList(t) || t.length > 120
@@ -225,9 +252,10 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
   // Files attached or dropped on the main box: the same course flow as "This is for a course". The typed text, if any, is the course name.
   function takeFiles(list: FileList | File[] | null | undefined) {
     const fs = [...(list ?? [])].slice(0, 20)
-    if (!fs.length || target || busy) return
+    if (!fs.length || busy) return
+    if (target && onCompareText) return void compareSource({ files: fs })
     dropProv()
-    setCfiles(fs); setCname(q.trim().slice(0, 300)); setStep('intake'); setQ('')
+    setCfiles(fs); setCname(q.trim().slice(0, MAX_LINK)); setStep('intake'); setQ('')
     void startCourse({ text: q.trim(), files: fs })
   }
 
@@ -265,8 +293,8 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
           e.preventDefault()
           submit(q)
         }}
-        onDragOver={(e) => { if (!target && e.dataTransfer?.types?.includes('Files')) e.preventDefault() }}
-        onDrop={(e) => { if (!target && e.dataTransfer?.files?.length) { e.preventDefault(); takeFiles(e.dataTransfer.files) } }}
+        onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault() }}
+        onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); takeFiles(e.dataTransfer.files) } }}
       >
         <label htmlFor="addq" className="lbl">{label}</label>
         <div className="inputrow">
@@ -303,10 +331,10 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
         </details>
       )}
       {!target && step === 'idle' && <button type="button" className="link" onClick={() => { setErr(''); setStep('intake') }}>This is for a course</button>}
-      {!target && step === 'intake' && (
+      {step === 'intake' && (
         <section className="notice" aria-label="About your course">
           <label className="lbl" htmlFor="cname">Course name, a link to the course page, or drop files</label>
-          <textarea id="cname" rows={2} maxLength={300} value={cname} onChange={(e) => setCname(e.target.value)} disabled={busy} autoComplete="off" />
+          <textarea id="cname" rows={2} maxLength={MAX_LINK} value={cname} onChange={(e) => setCname(e.target.value)} disabled={busy} autoComplete="off" />
           <input type="file" multiple accept=".txt,.md,.pdf,.pptx,text/plain,text/markdown,application/pdf" aria-label="Add files" disabled={busy} onChange={(e) => { setCfiles([...(e.target.files ?? [])].slice(0, 20)); dropProv() }} />
           {cfiles.length > 0 && <p className="small muted">{cfiles.map((f) => f.name.slice(0, 40)).join(', ')}</p>}
           <label className="small" htmlFor="cexam">Exam date (optional)</label>
@@ -321,7 +349,7 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
           </div>
         </section>
       )}
-      {!target && step === 'review' && draft && (
+      {step === 'review' && draft && (
         <section className="notice" aria-label="What was found">
           <p><b>Found:</b> {[draft.wire.name, draft.wire.topics.length && `${draft.wire.topics.length} topic${draft.wire.topics.length === 1 ? '' : 's'}`, draft.wire.outcomes.length && `${draft.wire.outcomes.length} outcome${draft.wire.outcomes.length === 1 ? '' : 's'}`, draft.wire.examFormat, draft.wire.examDates[0] && `exam ${draft.wire.examDates[0]}`].filter(Boolean).join(', ') || 'only the course name'}.</p>
           {readNote && <p className="small muted" role="status">{readNote}</p>}
@@ -341,7 +369,7 @@ export default function AddLine({ courses, target, onNewCourse, onAddToCourse, o
           </div>
         </section>
       )}
-      {!target && step === 'find' && draft && (
+      {step === 'find' && draft && (
         <section className="notice" aria-label="Pages found on the web">
           <h2>Are any of these your course?</h2>
           <p className="small muted">Tick only the pages that really are your course. Nothing found on the web is used unless you tick it.</p>

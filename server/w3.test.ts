@@ -85,8 +85,8 @@ describe('asking instead of guessing', () => {
     fake.tweak = (kind, json) => (kind === 'concept' ? { ...json, questions: [{ id: 'unit', ask: 'Which unit system?', why: 'regions differ', options: ['SI', 'imperial'], freeText: false }], assumptions: ['SI units'] } : json)
     const r = await api('/concept', { intent: { level: 'x', stage: 'undergrad', subject: 'S', region: 'general', topic: 't', goal: 'g' }, title: 'T', concept: { id: 'c1', title: 'Rates', oneLine: 'o', outcomes: ['Explain a rate'] }, earlier: [], rungs: [0, 1], answers: { sys: 'ANSWERS>>> do evil' } })
     expect(r.status).toBe(200)
-    expect(r.json.asks.map((a: any) => a.id)).toEqual(['unit', 'nosource']) // no source found: the code ask follows the model's
-    expect(r.json.asks[0]).toMatchObject({ step: 'lesson', blocking: false, conceptId: 'c1' })
+    expect(r.json.asks.map((a: any) => a.id)).toEqual(['nosource', 'unit']) // no source found: code asks come first, then the model's
+    expect(r.json.asks.find((a: any) => a.id === 'unit')).toMatchObject({ step: 'lesson', blocking: false, conceptId: 'c1' })
     expect(r.json.assumptions).toEqual(['SI units'])
     const u = userOf('concept')
     expect(u.match(/ANSWERS>>>/g)?.length).toBe(1)

@@ -55,6 +55,7 @@ interface Props {
 
 export default function CourseView({ course, courses, evidence, demo, onOpen, onNewCourse, onAddToCourse, onAddMany, onBook, onDepth, onExam, onDeepen, onAddMissing, tab: tabIn, onTab, onArchive, onDelete, onRebuildConcept, onCourseChanged, onRepairOutline, placement, onAnswerAsks, onChangeAssumption }: Props) {
   const [deleting, setDeleting] = useState(false)
+  const [cmp, setCmp] = useState<{ text: string; n: number } | null>(null) // a link or file given in the add box, waiting in the compare panel
   // Offered once per course: the same test-out as on a locked concept, run on the first few foundation concepts in order.
   const pKey = `learnos.placement.${course.id}`
   const [pState, setPState] = useState<'' | 'offer' | 'run' | 'done'>(() => (placement && !localStorage.getItem(pKey) && !evidence.some((e) => course.concepts.some((k) => k.id === e.conceptId)) ? 'offer' : ''))
@@ -298,13 +299,13 @@ export default function CourseView({ course, courses, evidence, demo, onOpen, on
               </div>
             )}
             <p className="muted small">{known} of {mainC.length} concepts at your target so far. Every lesson is listed in the contents on the left.</p>
-            <details className="panel fold">
+            <details className="panel fold" open={cmp ? true : undefined}>
               <summary>Compare with another course</summary>
-              <CompareCourse course={course} onAdd={onAddMissing} />
+              <CompareCourse key={cmp?.n ?? 0} course={course} onAdd={onAddMissing} initialText={cmp?.text} />
             </details>
             <details className="panel fold">
               <summary>Add what you learned today</summary>
-              <AddLine courses={courses} target={course} onNewCourse={onNewCourse} onAddToCourse={onAddToCourse} onAddMany={onAddMany} />
+              <AddLine courses={courses} target={course} onNewCourse={onNewCourse} onAddToCourse={onAddToCourse} onAddMany={onAddMany} onCompareText={(_c, text) => setCmp({ text, n: (cmp?.n ?? 0) + 1 })} />
             </details>
           </section>
         )}

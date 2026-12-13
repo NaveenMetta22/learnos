@@ -20,7 +20,7 @@ export const SCHEMAS: Record<SchemaKey, SchemaDef> = {
     name: 'outline', strict: false,
     schema: obj({
       ok: { type: 'boolean' }, clarify: { type: ['string', 'null'] }, options: arr(str, CAPS.options),
-      intent: obj({ level: str, stage: str, subject: str, field: str, region: str, place: str, topic: str, goal: str }, ['level', 'subject'], true),
+      intent: obj({ level: str, stage: str, subject: str, field: str, alsoFields: arr(str, 4), region: str, place: str, topic: str, goal: str }, ['level', 'subject'], true),
       title: str,
       questions: arr(obj({ id: str, ask: str, why: str, options: arr(str, 4), freeText: { type: 'boolean' } }, ['id', 'ask'], true), 3),
       assumed: arr(obj({ id: str, choice: str }, ['id', 'choice']), 12),

@@ -20,6 +20,8 @@ export interface Source {
   fetched: string // ISO date
   doi?: string // additive: used for de-duplication only
   isbn?: string // additive: used for de-duplication only
+  tier?: number // 1 best .. 4 unknown, from sources.json
+  badge?: string // plain-word label from sources.json
 }
 
 export interface PartCite {

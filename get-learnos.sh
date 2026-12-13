@@ -3,7 +3,7 @@
 # It downloads learnos into ~/learnos, then runs the launcher, which checks Node.js, installs learnos,
 # puts a "learnos" launcher on your desktop and opens the app.
 # The maintainer sets REPO below to the GitHub address before publishing.
-REPO="https://github.com/NaveenMetta22/learnos"
+REPO="https://github.com/mettanaveen/learnos"
 DEST="$HOME/learnos"
 
 if [ ! -f "$DEST/start-mac-linux.sh" ]; then

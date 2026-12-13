@@ -43,10 +43,16 @@ describe('layout rules in style.css', () => {
 })
 
 describe('small screens', () => {
-  it('under 768px a full-screen notice replaces the app', () => {
-    expect(css).toMatch(/@media \(max-width:\s*767\.98px\)\s*\{[\s\S]*#root\s*\{\s*display:\s*none/)
+  it('only real phones get the full-screen notice (under 600px, or a coarse-pointer device under 600px)', () => {
+    expect(css).toMatch(/@media \(max-width:\s*599\.98px\),\s*\(pointer:\s*coarse\) and \(max-device-width:\s*599\.98px\)\s*\{[\s\S]*#root\s*\{\s*display:\s*none/)
+    expect(css).not.toMatch(/@media \(max-width:\s*767\.98px\)\s*\{[^@]*#root\s*\{\s*display:\s*none/)
     expect(has('.smallscreen[hidden]', /position:\s*fixed;\s*inset:\s*0/)).toBe(true)
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
-    expect(html).toContain('LearnOS needs a tablet, laptop or desktop screen (at least 768 px wide).')
+    expect(html).toContain('LearnOS needs a tablet, laptop or desktop screen. It is not made for phones.')
+  })
+  it('600-767px gets a one-column fallback without sideways scroll; 768px stays the designed width', () => {
+    expect(css).toMatch(/@media \(max-width:\s*767\.98px\)\s*\{[^@]*html\s*\{[^}]*min-width:\s*0;[^}]*overflow-x:\s*hidden/)
+    expect(css).toMatch(/@media \(max-width:\s*767\.98px\)\s*\{[^@]*\.wrap\.docs\s*\{[^}]*minmax\(0, 1fr\)/)
+    expect(has('html', /min-width:\s*768px/)).toBe(true)
   })
 })

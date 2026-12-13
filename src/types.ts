@@ -112,7 +112,7 @@ export interface Practical {
 }
 
 // A fully worked solution: every step with its why, then the final answer written the way an exam expects.
-export interface Worked { problem: string; figure?: Figure | null; steps: { do: string; why: string; expr?: string; result?: number; unit?: string }[]; answer: string; writeAs: string; calc?: string; unit?: string } // step expr: plain calculator syntax, s1, s2... = earlier step results; kept only when code recomputes result
+export interface Worked { problem: string; figure?: Figure | null; steps: { do: string; why: string; expr?: string; result?: number; unit?: string; unchecked?: boolean }[]; answer: string; writeAs: string; calc?: string; unit?: string } // step expr: plain calculator syntax, s1, s2... = earlier step results; kept only when code recomputes result
 
 export interface Rung {
   practical?: Practical
@@ -163,6 +163,7 @@ export interface Source {
   fetched: string // ISO date
   doi?: string // additive: used for de-duplication only
   isbn?: string // additive: used for de-duplication only
+  tier?: number; badge?: string
 }
 export interface PartCite {
   part: string // r2.e3 explanation part, r2.w0 worked, r2.k1 formula, r2.f0 figure, r2.x example

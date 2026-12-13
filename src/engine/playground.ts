@@ -87,20 +87,27 @@ export interface PropRow { step: number; before: number; after: number; deltaPct
 // Scale step k's result (0-based) by 1+factor and rerun later steps with the verifySteps substitution. 'not reused later' when no later step uses it.
 export function propagate(steps: NumStep[], answer: number | null, k: number, factor: number): { rows: PropRow[]; final: PropRow } | 'not reused later' | null {
   if (answer === null || steps.length === 0 || !steps.every((s) => s.verified) || !Number.isInteger(k) || k < 0 || k >= steps.length || !Number.isFinite(factor)) return null
-  const after = steps.map((s) => s.result)
-  after[k] = steps[k].result * (1 + factor)
+  // "before" is an exact recompute of the unchanged chain (not the model's rounded results), so only the changed step differs.
+  const before: number[] = []
+  const after: number[] = []
   const used = new Set([k])
-  const rows: PropRow[] = []
-  for (let i = k + 1; i < steps.length; i++) {
-    const { sub, ok } = substSteps(steps[i].expr, (j) => after[j - 1] ?? null)
-    const v = ok ? evalCalc(sub) : null
+  for (let i = 0; i < steps.length; i++) {
+    const run = (vals: number[]) => { const { sub, ok } = substSteps(steps[i].expr, (j) => vals[j - 1] ?? null); return ok ? evalCalc(sub) : null }
+    const b = run(before)
+    if (b === null) return null
+    before[i] = b
+    if (i < k) { after[i] = b; continue }
+    if (i === k) { after[i] = b * (1 + factor); continue }
+    const v = run(after)
     if (v === null) return null
     if (steps[i].expr.match(/\bs(\d{1,2})\b/g)?.some((t) => used.has(Number(t.slice(1)) - 1))) used.add(i)
     after[i] = v
   }
   if (!used.has(steps.length - 1) || k === steps.length - 1) return 'not reused later'
+  const rows: PropRow[] = []
   for (let i = k; i < steps.length; i++) {
-    const b = steps[i].result
+    if (!used.has(i)) continue // only steps that depend (directly or through others) on step k
+    const b = before[i]
     if (b === 0 && after[i] !== 0) return null
     rows.push({ step: i, before: b, after: after[i], deltaPct: b === 0 ? 0 : ((after[i] - b) / Math.abs(b)) * 100 })
   }

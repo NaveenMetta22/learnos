@@ -1,6 +1,6 @@
 import Dexie from 'dexie'
 import { db, exportAll, importAll, TABLES, validateBackup } from './db.ts'
-import { setOffsetFromServer } from './clock.ts'
+import { learnOffset, loadOffset, offsetValue } from './clock.ts'
 import { mergeBackups } from './merge.ts'
 import { HOSTED } from './keys.ts'
 import { adoptHead, canProtect, isEnvelope, isUnlocked, NeedSecret, openValue, protectionOn, sealObject } from './protect.ts'
@@ -64,9 +64,20 @@ async function plainSnap(snap: unknown): Promise<unknown | null> {
   }
 }
 
-const markSeen = (savedAt: string) => { setOffsetFromServer(savedAt); localStorage.setItem(SEEN, savedAt) } // every server reply that carries savedAt also corrects our stamping clock
+const markSeen = (savedAt: string) => { localStorage.setItem(SEEN, savedAt) }
+// The stamping clock is corrected from the HTTP Date header of each reply (1 s resolution, +500 ms centres it), kept in localStorage so offline use keeps the last good offset.
+const OFFSET_KEY = 'learnos.clockOffset'
+try { loadOffset(Number(localStorage.getItem(OFFSET_KEY))) } catch { /* no localStorage */ }
+async function timedFetch(url: string, init?: RequestInit): Promise<Response> {
+  const sent = Date.now()
+  const r = await fetch(url, init)
+  const recv = Date.now()
+  const d = Date.parse(r.headers?.get?.('date') ?? '')
+  if (Number.isFinite(d)) { const before = offsetValue(); learnOffset(d + 500, sent, recv); if (offsetValue() !== before) try { localStorage.setItem(OFFSET_KEY, String(offsetValue())) } catch { /* no localStorage */ } }
+  return r
+}
 type DiskMeta = { exists?: boolean; savedAt?: string; savedBy?: string }
-const fetchMeta = async (): Promise<DiskMeta | null> => { try { return await fetch(URL_ + '?meta=1').then((r) => (r.ok ? r.json() : null)) } catch { return null } }
+const fetchMeta = async (): Promise<DiskMeta | null> => { try { return await timedFetch(URL_ + '?meta=1').then((r) => (r.ok ? r.json() : null)) } catch { return null } }
 // The disk copy when another device saved it after what this browser last saw; null otherwise (including offline).
 async function diskNewer(): Promise<DiskMeta | null> {
   const m = await fetchMeta()
@@ -77,7 +88,7 @@ async function diskNewer(): Promise<DiskMeta | null> {
 async function reconcile(): Promise<'none' | 'blocked' | 'taken' | 'merged'> {
   const m = await diskNewer()
   if (!m) return 'none'
-  const j = await fetch(URL_).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  const j = await timedFetch(URL_).then((r) => (r.ok ? r.json() : null)).catch(() => null)
   if (!j?.exists) return 'none'
   const snap = await plainSnap(j.snapshot)
   if (!snap) { setNewer(j.savedAt ?? m.savedAt ?? ''); return 'blocked' } // protected and cannot be opened here: the visible Load / Keep question
@@ -96,7 +107,7 @@ async function finishTaken() { await settle(); clearDirty(); reload() }
 
 // Load the disk copy into this browser (replacing what is here), or keep this device's copy (the next save replaces the disk one).
 export async function takeDiskCopy(): Promise<void> {
-  const j = await fetch(URL_).then((r) => (r.ok ? r.json() : null))
+  const j = await timedFetch(URL_).then((r) => (r.ok ? r.json() : null))
   if (!j?.exists) return
   const snap = await plainSnap(j.snapshot)
   if (!snap) return
@@ -118,7 +129,7 @@ export async function restoreFromDisk(): Promise<boolean> {
   if (HOSTED) return false
   try {
     if (sessionStorage.getItem('learnos.restored') || !(await isEmpty())) return false
-    const j = await fetch(URL_).then((r) => (r.ok ? r.json() : null))
+    const j = await timedFetch(URL_).then((r) => (r.ok ? r.json() : null))
     if (!j?.exists) return false
     sessionStorage.setItem('learnos.restored', '1') // never loop, even if the snapshot holds no rows
     const snap = await plainSnap(j.snapshot)
@@ -141,7 +152,7 @@ export async function syncOnStart(): Promise<boolean> {
   } catch { return false }
 }
 export async function syncNow(): Promise<boolean> {
-  if (HOSTED || busy) return false
+  if (HOSTED || halted || busy) return false
   busy = true
   try {
     const r = await reconcile()
@@ -156,11 +167,14 @@ let imported = false // a disk copy was taken or merged into this browser: it re
 let again = false // a change arrived while a save was running: save once more afterwards
 // One POST of this browser's data. A conflict (another device saved first) is merged and sent once more. True when the disk copy now has this device's data.
 async function push(): Promise<boolean> {
+  if (halted) return false
   for (let attempt = 0; attempt < 2; attempt++) {
     const plain = plainOnce
     plainOnce = false
-    const body = await sealObject({ ...(await exportAll()), device: dev(), ...(plain && !protectionOn() ? { allowPlain: true } : {}) })
-    const r = await fetch(URL_, { method: 'POST', headers: { ...hdr, 'x-learnos-base': seen() }, body })
+    const keep = keepOnce
+    keepOnce = false
+    const body = await sealObject({ ...(await exportAll()), device: dev(), ...(keep ? { keepErased: true } : {}), ...(plain && !protectionOn() ? { allowPlain: true } : {}) })
+    const r = await timedFetch(URL_, { method: 'POST', headers: { ...hdr, 'x-learnos-base': seen() }, body })
     if (r.ok) { const j = await r.json(); if (j?.savedAt) markSeen(j.savedAt); setSaveErr(''); return true }
     const j = await r.json().catch(() => null)
     if (r.status === 409 && j?.code === 'CONFLICT' && attempt === 0) { // another device saved after what we last saw: pull, merge, send again
@@ -170,17 +184,26 @@ async function push(): Promise<boolean> {
       if (m === 'none') return false
       continue
     }
+    if (r.status === 409 && j?.code === 'ERASED') { setErased(true); return false } // never re-upload silently: the learner chooses
     setSaveErr(j?.error ?? 'Saving a copy on this computer failed. Your progress is still in this browser.')
     return false
   }
   return false
 }
 let halted = false
+let keepOnce = false
+let erased = false
+const erasedL = new Set<(e: boolean) => void>()
+const setErased = (e: boolean) => { if (erased === e) return; erased = e; if (e) setSaveErr(''); erasedL.forEach((f) => f(e)); if (e) say('This computer\'s copy was erased from another device. Erase this device too, or keep your data and upload it again.') }
+export const onErasedElsewhere = (f: (e: boolean) => void) => { erasedL.add(f); if (erased) f(true); return () => { erasedL.delete(f) } }
+// The two answers to "erased from another device": wipe this browser too, or keep it and send it back (the server accepts it once).
+export async function eraseThisDevice(): Promise<void> { const m = await import('./db.ts'); await m.wipeEverything() }
+export async function keepAndReupload(): Promise<void> { keepOnce = true; setErased(false); await saveToDisk() }
 let stopper: (() => void) | undefined
 // Erase-everything: no save may run from now on (the page reloads straight after).
 export function haltSaving(): void { halted = true; stopper?.() }
 export async function saveToDisk(): Promise<void> {
-  if (HOSTED || halted) return
+  if (HOSTED || halted || erased) return
   if (busy) { again = true; return }
   busy = true
   const started = mutations
@@ -203,13 +226,14 @@ export async function saveToDisk(): Promise<void> {
 // What a closing page can still do: send the changed progress rows and the current position (small, keepalive) to be merged into the copy on this computer.
 const PATCH_LIMIT = 58_000
 export function sendPatch(): void {
+  if (halted || erased) return
   if (HOSTED || protectionOn() || (!pend.progress.size && !pend.resume)) return
   try {
     let rows = [...pend.progress.values()]
     let text = JSON.stringify({ device: dev(), base: seen(), resume: pend.resume, progress: rows })
     if (text.length > PATCH_LIMIT) { rows = rows.slice(-1); text = JSON.stringify({ device: dev(), base: seen(), resume: pend.resume, progress: rows }) }
     if (text.length > PATCH_LIMIT) return
-    void fetch('/api/datapatch', { method: 'POST', headers: hdr, body: text, keepalive: true }).then(async (r) => { const j = r.ok ? await r.json().catch(() => null) : null; if (j?.synced && j.savedAt) markSeen(j.savedAt) }).catch(() => {})
+    void timedFetch('/api/datapatch', { method: 'POST', headers: hdr, body: text, keepalive: true }).then(async (r) => { const j = r.ok ? await r.json().catch(() => null) : null; if (j?.synced && j.savedAt) markSeen(j.savedAt) }).catch(() => {})
   } catch { /* the full save is the fallback */ }
 }
 

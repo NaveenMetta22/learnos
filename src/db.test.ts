@@ -64,6 +64,7 @@ describe('plain ascii headers', () => {
 
 import { vi } from 'vitest'
 import { db, exportAll, importAll } from './db.ts'
+import { _resetOffset, learnOffset } from './clock.ts'
 describe('device id stays with the browser', () => {
   it('is left out of an export and kept on import', async () => {
     const ls: Record<string, any> = { getItem: (k: string) => ls[k] ?? null, setItem: (k: string, v: string) => { ls[k] = v }, removeItem: (k: string) => { delete ls[k] } }
@@ -94,5 +95,13 @@ describe('restoring a backup', () => {
     await importAll(bk, { keepStamps: true })
     expect(added.courses[0].updatedAt).toBe(5)
     void cur
+  })
+  it('re-stamps a restore with the corrected clock', async () => {
+    const added: Record<string, any[]> = {}
+    vi.spyOn(db, 'table').mockImplementation(((t: string) => ({ toArray: async () => [], clear: async () => {}, bulkAdd: async (rows: any[]) => { added[t] = rows } })) as any)
+    vi.spyOn(db, 'transaction').mockImplementation(((...a: any[]) => a[a.length - 1]()) as any)
+    const n = Date.now(); learnOffset(n - 3600_000, n, n)
+    try { await importAll({ app: 'learnos', schema: 2, exportedAt: '', tables: { courses: [{ id: 'c', updatedAt: 5 }] }, local: {} }) } finally { _resetOffset() }
+    expect(added.courses[0].updatedAt).toBeLessThan(n - 3500_000)
   })
 })

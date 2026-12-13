@@ -18,7 +18,7 @@ const post = (port: number, body: unknown, headers: Record<string, string> = { o
   const req = http.request({ agent: false, port, host: '127.0.0.1', method: 'POST', path: '/dataerase', headers: { host: HOST, 'content-type': 'application/json', 'content-length': Buffer.byteLength(data), ...headers } }, (r) => { let t = ''; r.on('data', (c) => (t += c)); r.on('end', () => { let j: any = null; try { j = JSON.parse(t) } catch { /* keep null */ } ok({ status: r.statusCode ?? 0, json: j }) }) })
   req.on('error', no); req.end(data)
 })
-const snap = (n: number) => ({ app: 'learnos', schema: 2, exportedAt: '', tables: { courses: [{ id: `c${n}` }] }, local: {} })
+const snap = (n: number) => ({ app: 'learnos', schema: 2, exportedAt: '', tables: { courses: [{ id: `c${n}`, updatedAt: Date.now() + 5000 }] }, local: {} })
 let local = 0, hosted = 0, guest = 0
 beforeAll(async () => { local = await listen({ hosted: false }); hosted = await listen({ hosted: true }); guest = await listen({ hosted: false, role: 'guest' }) })
 afterAll(() => { for (const s of servers) s.close(); fs.rmSync(dir, { recursive: true, force: true }) })

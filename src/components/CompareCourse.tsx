@@ -4,8 +4,8 @@ import { compareCourse } from '../api.ts'
 import type { Comparison, Missing } from '../api.ts'
 
 // Paste another course outline or syllabus. See what is already covered and what is missing, then add the missing topics where they fit.
-export default function CompareCourse({ course, onAdd }: { course: Course; onAdd: (picks: Missing[]) => Promise<void> }) {
-  const [text, setText] = useState('')
+export default function CompareCourse({ course, onAdd, initialText = '' }: { course: Course; onAdd: (picks: Missing[]) => Promise<void>; initialText?: string }) {
+  const [text, setText] = useState(initialText)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [res, setRes] = useState<Comparison | null>(null)

@@ -12,7 +12,6 @@ export const WRITER_CHARS = 1800
 export const LOCAL_CHARS = 700
 export const EXTRACT_CHARS = 600
 
-// TODO(release): Wikimedia and several other services require a contact URL in the User-Agent. UA in server/find/cache.ts still has OWNER in the repo URL.
 const get = async (url: string, accept: string, init?: { headers?: Record<string, string> }): Promise<Response> => {
   const u = url.replace(/^http:\/\//i, 'https://') // safeFetch is https only; every provider used here serves https
   const r = await safeFetch(u, { headers: { accept, ...(init?.headers ?? {}), 'user-agent': UA }, signal: AbortSignal.timeout(TIMEOUT_MS + 1000) })

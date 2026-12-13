@@ -687,8 +687,17 @@ input[type='range'] { margin-inline: 0; max-width: 100%; }
 .srcelse-list { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); list-style: none; padding: 0; margin: var(--s2) 0; }
 .bibliography ul { padding-left: var(--s4); overflow-wrap: anywhere; }
 
-/* Under 768 px the app is not usable (no phones): one plain full-screen notice instead of a sideways-scrolling page. */
+/* 768 px and up is the designed layout. 600-767 px (half-screen laptop window, 200% zoom, iPad mini portrait) gets the same screens in one column, with no sideways scroll. */
 @media (max-width: 767.98px) {
+  html { min-width: 0; overflow-x: hidden; }
+  .wrap, .doc, .shell, .panel.narrow, .first { min-width: 0; max-width: 100%; }
+  .wrap.docs { grid-template-columns: minmax(0, 1fr); }
+  .workbench { grid-template-columns: minmax(0, 1fr); }
+  img, svg, video, table, pre { max-width: 100%; }
+  pre, table { overflow-x: auto; }
+}
+/* Only real phones (under 600 px wide, or a coarse-pointer device whose screen is under 600 px) get the plain full-screen notice instead of the app. */
+@media (max-width: 599.98px), (pointer: coarse) and (max-device-width: 599.98px) {
   html { min-width: 0; }
   #root { display: none; }
   .smallscreen[hidden] { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; padding: var(--s6, 32px); text-align: center; background: var(--paper); color: var(--ink, inherit); font-family: var(--font-read); font-size: var(--fs-xl); line-height: 1.5; }

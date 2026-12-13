@@ -454,7 +454,7 @@ export async function getStory(term: string, depth: string, level: string): Prom
   }
 }
 
-export interface CiteInfo { verified: boolean; reason: string; title: string; authors: string[]; year: number | null; venue: string; citedBy: number; references: number; citing: { title: string; year: number | null; url: string }[]; bibtex: string }
+export interface CiteInfo { verified: boolean; reason: string; title: string; authors: string[]; year: number | null; venue: string; citedBy: number; references: number; citing: { title: string; year: number | null; url: string }[]; bibtex: string; retracted?: boolean }
 export const citePaper = (doi: string, title: string) => post<CiteInfo>('cite', { doi, title })
 export interface PageInfo { url: string; host: string; title: string; excerpt: string; text: string; note: string; quality: 'reference' | 'ok' | 'junk' | 'unchecked'; reason: string; blocked: boolean; forced: boolean }
 export const readUrl = (url: string, force = false) => post<PageInfo>('read', { url, force })

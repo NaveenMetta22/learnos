@@ -26,19 +26,26 @@ export function mapLicence(raw: unknown): { code: LicenceCode; url?: string } {
 }
 
 export const isNc = (c: LicenceCode) => c === 'CC BY-NC' || c === 'CC BY-NC-SA'
-// Licences that allow showing a longer extract (with attribution).
-export const displayOk = (c: LicenceCode) => c === 'CC0' || c === 'PD' || c === 'CC BY' || c === 'CC BY-SA' || isNc(c)
+export const isNd = (c: LicenceCode) => c === 'CC BY-ND'
+// Licences that allow showing a longer extract (with attribution). NC and ND give title and link only.
+export const displayOk = (c: LicenceCode) => c === 'CC0' || c === 'PD' || c === 'CC BY' || c === 'CC BY-SA'
 
 export const tidy = (s: string, n: number): string => {
   const t = s.replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim()
   return t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t
 }
-export const firstSentence = (s: string): string => {
+// Only the first sentence of an abstract is stored or shown (hard cap 240). Full stops after Dr., e.g., vs. etc. do not end it.
+export function firstSentence(s: string): string {
   const t = s.replace(/\s+/g, ' ').trim()
-  const m = /^.{10,}?[.!?](?=\s+[A-Z0-9"“]|$)/.exec(t)
-  return (m ? m[0] : t.length > 220 ? t.slice(0, 219).replace(/\s+\S*$/, '') + '…' : t)
+  const re = /[.!?](?=\s+["“(]?[A-Z0-9]|$)/g
+  for (let m = re.exec(t); m; m = re.exec(t)) {
+    const head = t.slice(0, m.index)
+    if (m[0] === '.' && /(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|Fig|Eq|vs|cf|al|e\.g|i\.e)$/.test(head)) continue
+    return tidy(t.slice(0, m.index + 1), 240)
+  }
+  return tidy(t, 240)
 }
-// Extract allowed by the licence: <=600 chars if displayable, one sentence otherwise.
+// Extract used for ranking: <=600 chars if displayable, one sentence otherwise. NC and ND text is dropped at the end by stripLinkOnly.
 export function gateExtract(code: LicenceCode, text: string | undefined): string | undefined {
   if (!text) return undefined
   const t = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -53,3 +60,6 @@ export function gate(list: Source[], allowNc: boolean): Source[] {
     .filter((s) => allowNc || !isNc(s.licence.code))
     .map((s) => ({ ...s, extract: gateExtract(s.licence.code, s.extract) }))
 }
+
+// NC and ND sources show title and link only: the last step before a source leaves the finder.
+export const stripLinkOnly = (s: Source): Source => (isNc(s.licence.code) || isNd(s.licence.code) ? { ...s, extract: undefined } : s)

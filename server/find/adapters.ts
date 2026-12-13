@@ -58,7 +58,7 @@ export const rebuildAbstract = (inv: unknown): string => {
 }
 async function openalexQuery(query: string, env: AdapterEnv, books: boolean): Promise<Source[]> {
   const key = env.keys?.openalex ? `&api_key=${q(env.keys.openalex)}` : ''
-  const filter = books ? 'is_oa:true,type:book' : 'is_oa:true'
+  const filter = books ? 'is_oa:true,is_retracted:false,type:book' : 'is_oa:true,is_retracted:false'
   const j = await env.fetchJson(`https://api.openalex.org/works?search=${q(query)}&filter=${filter}&per-page=${env.limit ?? 5}${key}`, { headers: H })
   return some(arr(j?.results).map((w) => {
     const loc = w.best_oa_location ?? {}

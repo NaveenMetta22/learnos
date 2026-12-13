@@ -3,7 +3,11 @@ import { fieldOf } from './types.ts'
 import { buildStages } from './engine/stages.ts'
 import type { Ask, CardState, Clarification, ConceptPack, Course, Evidence, Outline, OutlineConcept, Depth } from './types.ts'
 import { loadProfile } from './profile.ts'
-import { ApiError, OPEN_CONCEPT_EVENT, getConcept, getStatus, saveKey, extendOutline, type Status } from './api.ts'
+import { ApiError, OPEN_CONCEPT_EVENT, getConcept, getStatus, saveKey, extendOutline, readUrl, type Status } from './api.ts'
+import { NO_SOURCE_ASK_ID } from './engine/nosourceAsk.ts'
+import { takePickedFile, LINK_PREFIX, FILE_PREFIX } from './components/AskPanel.tsx'
+import { compactForPlan } from './engine/compact.ts'
+import { courseConcepts } from './courseConcepts.ts'
 import { debugOn, loadDemo, saveDemo } from './store.ts'
 import {
   addEvidence, askPersist, engineReady, getResume, type Resume, putResume, courseIdOf, getCursor, dropPack, getPack, getProgress, listCourses, loadAllEvidence, listArchived, deleteCourse,
@@ -324,6 +328,27 @@ export default function App() {
     let next: Course = { ...c, clarifications: mergeClarifications(c.clarifications, cl), pendingAsks: (c.pendingAsks ?? []).filter((a) => !asks.some((x) => x.id === a.id && (x.conceptId ?? '') === (a.conceptId ?? ''))) }
     if (!next.pendingAsks?.length) delete next.pendingAsks
     const put = async (n: Course) => { commitCourses((cs) => cs.map((x) => (x.id === n.id ? n : x))); await putCourse(n).catch(() => setDbOk(false)) }
+    // "I will paste a link" / "I will upload a file": the source is added to the course first (an error leaves the question open); "Continue without" rebuilds nothing.
+    const ns = answers[NO_SOURCE_ASK_ID] ?? ''
+    let gotSource = false
+    if (asks.some((a) => a.id === NO_SOURCE_ASK_ID)) {
+      if (ns.startsWith(LINK_PREFIX)) {
+        const url = ns.slice(LINK_PREFIX.length).trim()
+        const page = await readUrl(url).catch(() => { throw new Error('That link could not be read. Check it, or upload a file instead.') })
+        if (page.blocked) throw new Error('That site does not allow reading. Upload a file instead.')
+        const b = { title: (page.title || page.host || url).slice(0, 120), url: url.slice(0, 2000) }
+        const basis = [...(next.basis ?? []).filter((x) => x.url !== b.url), b].slice(-10)
+        const syllabus = next.syllabus ? { ...next.syllabus, sources: [...next.syllabus.sources.filter((x) => x.url !== b.url), { url: b.url, confirmed: true }].slice(-10) } : undefined
+        next = { ...next, basis, ...(syllabus ? { syllabus } : {}) }
+        gotSource = true
+      } else if (ns.startsWith(FILE_PREFIX)) {
+        const f = takePickedFile(NO_SOURCE_ASK_ID)
+        if (!f) throw new Error('Choose the file again.')
+        const r = await compactForPlan([f], { courseId: next.id }).catch(() => null)
+        if (!r || !r.text) throw new Error('No text was found in that file. Try another file or a link.')
+        gotSource = true
+      }
+    }
     await put(next)
     const dateAns = answers[EXAM_DATE_ASK_ID] && parseDate(answers[EXAM_DATE_ASK_ID]) // an unparseable answer stays as text only
     if (dateAns) { next = { ...next, examDate: dateAns }; await put(next) }
@@ -332,7 +357,7 @@ export default function App() {
       if ('error' in r) throw new Error(r.error)
       if ('course' in r) { next = r.course; await put(next) }
     }
-    for (const id of new Set(asks.filter((a) => a.step === 'lesson' && a.conceptId).map((a) => a.conceptId!))) {
+    for (const id of new Set(asks.filter((a) => a.step === 'lesson' && a.conceptId && (a.id !== NO_SOURCE_ASK_ID || gotSource)).map((a) => a.conceptId!))) {
       const k = next.concepts.find((x) => x.id === id)
       if (k) await renewConcept(next, k).catch(() => {})
     }
@@ -750,7 +775,7 @@ export default function App() {
             fromClass={course.addedFromClass[cardConcept.id]}
             sourceTerm={cardConcept.term}
             basis={course.basis}
-            step={{ n: course.concepts.findIndex((k) => k.id === cardConcept.id) + 1, of: course.concepts.length }}
+            step={cardConcept.extra ? undefined : { n: courseConcepts(course).findIndex((k) => k.id === cardConcept.id) + 1, of: courseConcepts(course).length }}
             ceiling={ceilingOf(course)}
             depth={depthOf(course)}
             oneLine={cardConcept.oneLine}

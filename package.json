@@ -4,7 +4,7 @@
   "description": "A free, open-source learning app. Give it a topic and it builds a short course with your own AI key. It runs on your computer and your data stays there.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NaveenMetta22/learnos.git"
+    "url": "git+https://github.com/mettanaveen/learnos.git"
   },
   "keywords": [
     "education",
@@ -22,10 +22,10 @@
     "react",
     "typescript"
   ],
-  "author": "NaveenMetta22",
-  "homepage": "https://github.com/NaveenMetta22/learnos#readme",
+  "author": "mettanaveen",
+  "homepage": "https://github.com/mettanaveen/learnos#readme",
   "bugs": {
-    "url": "https://github.com/NaveenMetta22/learnos/issues"
+    "url": "https://github.com/mettanaveen/learnos/issues"
   },
   "version": "1.0.0",
   "type": "module",
@@ -68,7 +68,7 @@
     "vite": "^8.4.0",
     "vitest": "^4.1.12"
   },
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "engines": {
     "node": ">=22.18"
   }
