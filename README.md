@@ -57,16 +57,6 @@ Open **Settings** in the app, paste a key and press "Test this key". You need on
 
 Keys stay on your computer. Run `npm run doctor` any time for a plain check of your setup.
 
-## Develop
-
-```bash
-npm test          # unit tests
-npm run e2e       # browser tests
-npm run build     # type check and build
-```
-
-Code is in `src/` (the app) and `server/` (API, prompts, sources). Prompts are in `server/prompts.ts`.
-
 ## Licence and bugs
 
 MIT, see [LICENSE](LICENSE). Credits for bundled code are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
