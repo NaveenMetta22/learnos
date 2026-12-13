@@ -1,6 +1,7 @@
 import type { WireAsk } from './triggers.ts'
 
-export const NO_SOURCE_ASK_ID = 'nosource'
+import { NO_SOURCE_ASK_ID, NO_SOURCE_LINK, NO_SOURCE_FILE, NO_SOURCE_SKIP } from '../src/engine/nosourceAsk.ts'
+export { NO_SOURCE_ASK_ID, NO_SOURCE_LINK, NO_SOURCE_FILE, NO_SOURCE_SKIP }
 
 // Weak: sources were found, but none scores at least WEAK_BELOW; the learner's own file is never weak.
 export const WEAK_BELOW = 0.85
@@ -16,7 +17,7 @@ export function noSourceAsk(conceptId?: string, weak = false): WireAsk {
       ? 'I only found weak sources for this topic. Do you have a textbook, page or notes for it?'
       : "I couldn't find an open source for this topic. Do you have a textbook, page or notes for it?",
     why: 'With your own material, the next lessons can lean on it instead of general knowledge.',
-    options: ['I will paste a link', 'I will upload a file', 'Continue without'],
+    options: [NO_SOURCE_LINK, NO_SOURCE_FILE, NO_SOURCE_SKIP],
     freeText: false, step: 'lesson', source: 'code', blocking: false,
     ...(conceptId ? { conceptId } : {}),
   }

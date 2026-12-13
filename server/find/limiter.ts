@@ -28,7 +28,7 @@ export class SkippedError extends Error {
 export const statusOf = (e: unknown): number | undefined => {
   const x = e as { status?: unknown; message?: unknown }
   if (typeof x?.status === 'number') return x.status
-  const m = /\b(403|429)\b/.exec(String(x?.message ?? ''))
+  const m = /\b(403|429|503)\b/.exec(String(x?.message ?? ''))
   return m ? Number(m[1]) : undefined
 }
 
@@ -62,7 +62,7 @@ export function createLimiter(now: () => number = Date.now): Limiter {
       ])
     } catch (e) {
       const s = statusOf(e)
-      if (s === 403 || s === 429) open.set(p, now() + BREAKER_MS)
+      if (s === 403 || s === 429 || s === 503) open.set(p, now() + BREAKER_MS)
       throw e
     } finally {
       if (timer) clearTimeout(timer)

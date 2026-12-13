@@ -21,7 +21,10 @@ export function cleanSource(v: unknown): Source | null {
   const code = LICENCES.find((c) => c === x.licence?.code) ?? 'unknown'
   const year = Number.isInteger(x.year) && x.year > 1000 && x.year < 3000 ? (x.year as number) : undefined
   const lurl = https(x.licence?.url, 300)
+  const tier = Number.isInteger(x.tier) && x.tier >= 1 && x.tier <= 4 ? (x.tier as number) : undefined
+  const badge = typeof x.badge === 'string' && x.badge.length <= 30 && !/[<>&]/.test(x.badge) ? s(x.badge, 30) : ''
   return {
+    ...(tier ? { tier } : {}), ...(badge ? { badge } : {}),
     id, key: s(x.key, 200) || `${provider}:${id}`, provider, kind, title,
     authors: (Array.isArray(x.authors) ? x.authors : []).slice(0, 6).map((a: unknown) => s(a, 80)).filter(Boolean),
     ...(year ? { year } : {}), ...(s(x.publisher, 80) ? { publisher: s(x.publisher, 80) } : {}), url,

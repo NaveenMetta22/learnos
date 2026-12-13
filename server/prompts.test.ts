@@ -21,7 +21,7 @@ describe('build-up rules (p10)', () => {
 
 describe('concept prompt p10', () => {
   it('has version, story order and taught-only rules', () => {
-    expect(PROMPT_VERSION).toBe('p22')
+    expect(PROMPT_VERSION).toBe('p23')
     expect(CONCEPT_SYSTEM).toContain('STORY ORDER')
     expect(CONCEPT_SYSTEM).toContain('then and only then give the name')
     expect(CONCEPT_SYSTEM).toContain('ONLY terms taught in this rung or earlier')

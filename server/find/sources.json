@@ -1,0 +1,312 @@
+[
+  {
+    "match": {
+      "host": "ncert.nic.in"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "diksha.gov.in"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "shodhganga.inflibnet.ac.in"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "ocw.mit.edu"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "khanacademy.org"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "geogebra.org"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "ted.com"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "indiankanoon.org"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "cnki.net"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "baike.baidu.com"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "phet.colorado.edu"
+    },
+    "tier": 2,
+    "label": "link only",
+    "use": "link"
+  },
+  {
+    "match": {
+      "host": "*.gov"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.gov.in"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.nic.in"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.gov.uk"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.europa.eu"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.edu"
+    },
+    "tier": 2,
+    "label": "university",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.int"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.mil"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.gov.*"
+    },
+    "tier": 1,
+    "label": "government",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.edu.*"
+    },
+    "tier": 2,
+    "label": "university",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "*.ac.*"
+    },
+    "tier": 2,
+    "label": "university",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikipedia.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikimedia.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikibooks.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikisource.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikiversity.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wiktionary.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikidata.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikinews.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikivoyage.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "host": "wikiquote.org"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "provider": "wikipedia"
+    },
+    "tier": 2,
+    "label": "encyclopedia",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "provider": "arxiv"
+    },
+    "tier": 3,
+    "label": "preprint",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "provider": "doaj"
+    },
+    "tier": 1,
+    "label": "open-access journal",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "provider": "openstax"
+    },
+    "tier": 1,
+    "label": "textbook",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "provider": "opentextbooks"
+    },
+    "tier": 1,
+    "label": "textbook",
+    "use": "quote"
+  },
+  {
+    "match": {
+      "provider": "crossref"
+    },
+    "tier": 2,
+    "use": "quote"
+  },
+  {
+    "match": {
+      "provider": "openalex"
+    },
+    "tier": 2,
+    "use": "quote"
+  }
+]

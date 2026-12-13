@@ -131,7 +131,7 @@ describe('/api/match', () => {
 
 describe('privacy and storage', () => {
   it('fixed client name with no personal data', () => {
-    expect(UA).toMatch(/^learnOS \(\+https:\/\/github\.com\/OWNER\/learnos\)$/)
+    expect(UA).toMatch(/^learnos \(\+https:\/\/github\.com\/mettanaveen\/learnos\)$/)
     expect(fs.readFileSync(path.join(__dirname, 'sources.ts'), 'utf8')).not.toContain('learnos-dev')
     expect(fs.readFileSync(path.join(__dirname, 'grounding.ts'), 'utf8')).toContain("'user-agent': UA")
   })
@@ -145,7 +145,7 @@ describe('privacy and storage', () => {
     expect(fs.readFileSync(path.join(dataDir, 'learnos-data.json'), 'utf8')).not.toContain('CACHE-MARKER')
   })
   it('p19 rule is in the core prompt', () => {
-    expect(PROMPT_VERSION).toBe('p22')
+    expect(PROMPT_VERSION).toBe('p23')
     expect(CONCEPT_CORE).toContain('SOURCES items carry ids [S1]')
     expect(CONCEPT_CORE).toContain('never invent an id')
   })

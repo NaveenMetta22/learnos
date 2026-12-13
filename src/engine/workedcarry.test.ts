@@ -36,4 +36,11 @@ describe('worked step carry-through', () => {
     expect(w(raw).steps[3].expr).toBe('s3/2')
     expect(w([{ do: 'a', why: 'b' }, 'plain']).steps).toEqual([{ do: 'a', why: 'b' }, { do: 'plain', why: '' }])
   })
+  it('marks a step whose expr fails the recompute as unchecked, keeping its text', () => {
+    const s = cleanWorkedSteps([{ do: 'ok', why: 'w', expr: '2*3', result: 6 }, { do: 'bad', why: 'w', expr: 's1*2', result: 99 }, { do: 'plain', why: 'w' }])
+    expect(s[0].unchecked).toBeUndefined()
+    expect(s[1]).toMatchObject({ do: 'bad', unchecked: true })
+    expect(s[1].expr).toBeUndefined()
+    expect(s[2].unchecked).toBeUndefined()
+  })
 })

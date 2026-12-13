@@ -12,7 +12,8 @@ const reloads = vi.fn()
 g.location = { reload: () => reloads() }
 g.window = { prompt: () => 'passphrase1', alert: () => {}, setTimeout, clearTimeout }
 
-import { dev, onNewerOnDisk, onSaveError, onSyncNotice, restoreFromDisk, saveToDisk, syncNow } from './localdata.ts'
+import { dev, haltSaving, keepAndReupload, onErasedElsewhere, onNewerOnDisk, onSaveError, onSyncNotice, restoreFromDisk, saveToDisk, syncNow } from './localdata.ts'
+import { _resetOffset, offsetValue, syncNow as clockNow } from './clock.ts'
 import { protectionOn, sealObject, setup, turnOff } from './protect.ts'
 
 beforeEach(() => { importAll.mockClear(); reloads.mockClear(); mine = { app: 'learnos', schema: 2, tables: {}, local: {} }; store.clear(); turnOff(); rows = 1; vi.unstubAllGlobals() })
@@ -114,5 +115,69 @@ describe('local data', () => {
     await first
     await new Promise((r) => setTimeout(r, 20))
     expect(posts).toBe(2)
+  })
+  describe('clock offset', () => {
+    const hdr = (d: Date) => ({ get: (k: string) => (k === 'date' ? d.toUTCString() : null) })
+    it('a restore of a 3-day-old snapshot leaves the clock near server time', async () => {
+      _resetOffset(); rows = 0
+      const old = new Date(Date.now() - 3 * 24 * 3600_000).toISOString()
+      vi.stubGlobal('fetch', async () => ({ ok: true, headers: hdr(new Date()), json: async () => ({ exists: true, snapshot: disk({}, old), savedAt: old }) }))
+      expect(await restoreFromDisk()).toBe(true)
+      expect(Math.abs(clockNow() - Date.now())).toBeLessThan(1000)
+      expect(Number(store.get('learnos.clockOffset'))).toBe(offsetValue())
+    })
+    it('learns a 2 h fast device clock from one Date header, and survives a reload', async () => {
+      _resetOffset(); rows = 0
+      const real = Date.now()
+      const spy = vi.spyOn(Date, 'now').mockImplementation(() => real + 2 * 3600_000)
+      vi.stubGlobal('fetch', async () => ({ ok: true, headers: hdr(new Date(real)), json: async () => ({ exists: false }) }))
+      await restoreFromDisk()
+      expect(Math.abs(clockNow() - real)).toBeLessThan(1000)
+      const stored = store.get('learnos.clockOffset')
+      spy.mockRestore()
+      vi.resetModules()
+      store.set('learnos.clockOffset', stored!)
+      const c = await import('./clock.ts'); await import('./localdata.ts')
+      expect(c.offsetValue()).toBe(Number(stored))
+    })
+    it('ignores a missing or bad Date header and a slow round trip', async () => {
+      _resetOffset(); rows = 0
+      vi.stubGlobal('fetch', async () => ({ ok: true, headers: { get: () => 'garbage' }, json: async () => ({ exists: false }) }))
+      await restoreFromDisk()
+      expect(offsetValue()).toBe(0)
+      vi.stubGlobal('fetch', async () => { await new Promise((r) => setTimeout(r, 20)); return { ok: true, headers: hdr(new Date(Date.now() + 3600_000)), json: async () => ({ exists: false }) } })
+      const t = vi.spyOn(Date, 'now'); let n = 0; t.mockImplementation(() => 1_000_000 + (n++) * 6000)
+      await restoreFromDisk()
+      t.mockRestore()
+      expect(offsetValue()).toBe(0)
+    })
+  })
+  describe('erase from another device', () => {
+    it('409 ERASED is announced, not retried or re-uploaded silently; keep sends it once with keepErased', async () => {
+      rows = 1; mine = { app: 'learnos', schema: 2, tables: { courses: [{ id: 'x' }] }, local: {} }
+      const posts: any[] = []
+      let erasedReply = true
+      vi.stubGlobal('fetch', async (_u: string, init?: any) => {
+        if (init?.method === 'POST') { posts.push(JSON.parse(init.body)); return erasedReply ? { ok: false, status: 409, json: async () => ({ code: 'ERASED', error: 'x' }) } : { ok: true, json: async () => ({ savedAt: 's' }) } }
+        return { ok: true, json: async () => ({ exists: false }) }
+      })
+      const seen: boolean[] = []
+      const off = onErasedElsewhere((e) => seen.push(e))
+      await saveToDisk()
+      expect(seen).toEqual([true]); expect(posts.length).toBe(1)
+      await saveToDisk()
+      expect(posts.length).toBe(1) // silent while erased
+      erasedReply = false
+      await keepAndReupload()
+      expect(posts.length).toBe(2); expect(posts[1].keepErased).toBe(true)
+      off()
+    })
+  })
+  it('halted: no save, patch or sync goes out', async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ exists: false }) }))
+    vi.stubGlobal('fetch', f)
+    haltSaving()
+    await saveToDisk(); await syncNow()
+    expect(f).not.toHaveBeenCalled()
   })
 })

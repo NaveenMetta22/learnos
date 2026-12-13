@@ -5,7 +5,7 @@ import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { handleApi } from './api.ts'
-import { BACKUPS_KEPT, DATA_MAX, backupDir, dataFile, loadSnapshot, patchSnapshot, saveSnapshot, snapshotMeta } from './datafile.ts'
+import { BACKUPS_KEPT, DATA_MAX, backupDir, dataFile, eraseSnapshot, erasedAt, loadSnapshot, patchSnapshot, saveSnapshot, snapshotMeta } from './datafile.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'learnos-data-'))
 process.env.LEARNOS_DATA_DIR = path.join(dir, 'nested')
@@ -161,5 +161,43 @@ describe('patchSnapshot with tombstones', () => {
     patchSnapshot({ progress: [{ conceptId: 'c.2', courseId: 'c', state: {}, updatedAt: now - 3000 }] })
     t = (loadSnapshot()!.snapshot as any).tables
     expect(t.progress).toEqual([]); expect(t.tombstones.length).toBe(2)
+  })
+})
+
+describe('clock-skewed stamps', () => {
+  const day = 24 * 3600_000
+  it('clamps a row updatedAt and a tombstone deletedAt later than now + 60 s on save, and patch', () => {
+    const t0 = Date.now()
+    saveSnapshot({ app: 'learnos', schema: 2, exportedAt: '', tables: { courses: [{ id: 'z', updatedAt: t0 + day }, { id: 'ok', updatedAt: t0 - day }], tombstones: [{ kind: 'course', id: 'gone', deletedAt: t0 + day }] }, local: {} })
+    const a: any = loadSnapshot()!.snapshot
+    expect(a.tables.courses[0].updatedAt).toBeLessThan(t0 + 5000)
+    expect(a.tables.courses[0].updatedAt).toBeGreaterThanOrEqual(t0)
+    expect(a.tables.courses[1].updatedAt).toBe(t0 - day)
+    expect(a.tables.tombstones[0].deletedAt).toBeLessThan(t0 + 5000)
+    patchSnapshot({ device: 'd', progress: [{ conceptId: 'k.1', state: {}, updatedAt: t0 + day }], tombstones: [{ kind: 'course', id: 'g2', deletedAt: t0 + day }] })
+    const b: any = loadSnapshot()!.snapshot
+    expect(b.tables.progress[0].updatedAt).toBeLessThan(t0 + 5000)
+    expect(b.tables.tombstones.find((t: any) => t.id === 'g2').deletedAt).toBeLessThan(t0 + 5000)
+  })
+  it('loads an old snapshot without change', () => {
+    saveSnapshot(snap(9))
+    expect((loadSnapshot()!.snapshot as any).tables.courses[0].id).toBe('c9')
+  })
+})
+
+describe('erase marker', () => {
+  const old = (n: number) => ({ app: 'learnos', schema: 2, exportedAt: '', tables: { courses: [{ id: 'e', updatedAt: n }] }, local: {} })
+  it('refuses old snapshots and patches after an erase, accepts newer ones and an explicit keep', () => {
+    saveSnapshot(old(Date.now()))
+    const before = Date.now() - 10_000
+    eraseSnapshot()
+    expect(erasedAt()).toBeGreaterThan(before)
+    expect(() => saveSnapshot(old(before))).toThrow(expect.objectContaining({ status: 409, code: 'ERASED' }))
+    expect(() => patchSnapshot({ device: 'd', progress: [{ conceptId: 'k.1', state: {}, updatedAt: before }] })).toThrow(expect.objectContaining({ code: 'ERASED' }))
+    saveSnapshot(old(Date.now() + 5)) // new work after the erase
+    eraseSnapshot()
+    saveSnapshot({ ...old(before), keepErased: true })
+    expect(erasedAt()).toBe(0)
+    saveSnapshot(old(before))
   })
 })

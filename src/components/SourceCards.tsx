@@ -53,10 +53,11 @@ function PaperCard({ p, concept, level, onRead }: { p: Paper; concept: string; l
       )}
       {cite && (
         <div className="citebox">
+          {cite.retracted && <p className="small err"><b>Retracted. Do not cite.</b></p>}
           <p className="small"><b>{cite.verified ? 'Verified in Crossref.' : 'Not verified.'}</b> {cite.reason}</p>
           {cite.citedBy > 0 && <p className="small muted">Cited by {cite.citedBy.toLocaleString()} works (Crossref).</p>}
           {cite.citing.length > 0 && <p className="small muted">Recent works that cite it: {cite.citing.map((c, i) => <span key={i}>{i ? '; ' : ''}<a href={safe(c.url)} target="_blank" rel="noreferrer noopener">{c.title}</a>{c.year ? ` (${c.year})` : ''}</span>)}</p>}
-          {cite.bibtex && (
+          {cite.bibtex && !cite.retracted && (
             <>
               <pre className="bib">{cite.bibtex}</pre>
               <button className="link small" onClick={() => navigator.clipboard?.writeText(cite.bibtex).then(() => setCopied(true)).catch(() => setErr('Could not copy. Select the text and copy it.'))}>{copied ? 'Copied' : 'Copy BibTeX'}</button>
@@ -178,7 +179,6 @@ export default function SourceCards({ query, fallback, level, depth, subject, co
             <ul className="plain sources">
               {s.topics.map((t) => (
                 <li key={t.url} className="source">
-                  {safe(t.thumb ?? '') && <img src={t.thumb} alt="" loading="lazy" width={96} />}
                   <h3><Ext r={{ url: t.url, title: t.title, blurb: t.extract }} onRead={onRead}>{t.title}</Ext></h3>
                   <p className="small">{t.extract}</p>
                   <p className="muted small">{t.note}</p>

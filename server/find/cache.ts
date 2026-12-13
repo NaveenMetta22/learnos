@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { dataDir } from '../datafile.ts'
 
-// Generic client name for every request. OWNER MUST BE REPLACED with the real GitHub owner before release. No personal data.
-export const UA = 'learnOS (+https://github.com/OWNER/learnos)'
+// One public client name for every outbound request. No email, no personal name.
+export const UA = 'learnos (+https://github.com/mettanaveen/learnos)'
 
 export const HOUR = 3_600_000
 export const TTL = { catalogue: 7 * 24 * HOUR, search: 24 * HOUR, empty: 6 * HOUR } as const

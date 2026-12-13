@@ -120,7 +120,7 @@ export async function exportAll(): Promise<Backup> {
 // backup brings back, and rows with their old stamps would be deleted again by the next merge. Sync (disk copy taken or merged) passes keepStamps.
 export async function importAll(json: unknown, opts: { keepStamps?: boolean } = {}): Promise<void> {
   const b = validateBackup(json)
-  const now = Date.now()
+  const now = syncNow() // the corrected clock: restored rows must not be older than another device's tombstones
   const STAMPED = ['courses', 'packs', 'progress', 'meta', 'projects']
   stamping = false
   try {

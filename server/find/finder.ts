@@ -4,8 +4,9 @@
 import { THRESHOLD, scoreCandidate, type ConceptRef, type CourseCtx } from '../../src/engine/relevance.ts'
 import * as A from './adapters.ts'
 import { findCache, type FindCache } from './cache.ts'
-import { allowNcFromEnv, gate } from './licence.ts'
+import { allowNcFromEnv, gate, stripLinkOnly } from './licence.ts'
 import { createLimiter, type Limiter, type Provider } from './limiter.ts'
+import { tierOf } from './tiers.ts'
 import type { Adapter, AdapterEnv, FetchJson, FetchText, FindKeys, Source } from './types.ts'
 
 export interface FindDeps {
@@ -69,11 +70,11 @@ async function runProvider(p: Provider, query: string, d: FindDeps, env: Adapter
   const adapter = d.adapters?.[p] ?? ADAPTERS[p]
   if (p === 'openstax' && !d.adapters?.openstax) {
     const all = await limiter.run(p, () => A.openstaxCatalogue(env))
-    cache?.set(ck, all, 'catalogue')
+    cache?.set(ck, all.map(stripLinkOnly), 'catalogue')
     return A.matchCatalogue(all, query)
   }
   const res = await limiter.run(p, () => adapter(query, env))
-  cache?.set(ck, res, kind)
+  cache?.set(ck, res.map(stripLinkOnly), kind)
   return res
 }
 
@@ -101,6 +102,15 @@ function rank(list: Source[], concept: ConceptRef, ctx: CourseCtx, confirmed: st
   return scored.sort((a, b) => b.score - a.score || (KIND_RANK[b.kind] ?? 0) - (KIND_RANK[a.kind] ?? 0))
 }
 const number = (list: Source[]): Source[] => list.map((s, i) => ({ ...s, id: `S${i + 1}` }))
+// Applies sources.json after the licence gate: deny drops, link keeps title and url only, the rest gets tier and badge.
+export function tiered(list: Source[]): Source[] {
+  return list.flatMap((s) => {
+    const t = tierOf(s)
+    if (t.use === 'deny') return []
+    const { extract: _drop, ...rest } = s
+    return [{ ...(t.use === 'link' ? rest : s), tier: t.tier, badge: t.label }]
+  })
+}
 const allow = (d: FindDeps) => d.allowNc ?? allowNcFromEnv()
 
 export async function findForConcept(query: string, ctx: FindCtx, d: FindDeps): Promise<Source[]> {
@@ -109,9 +119,8 @@ export async function findForConcept(query: string, ctx: FindCtx, d: FindDeps): 
   const env = envOf(d)
   const ps = [...CONCEPT_PROVIDERS, ...KEYED.filter(([, k]) => d.keys?.[k]).map(([p]) => p)]
   const raw = await collect(ps.map((p) => runProvider(p, q, d, env, 'search')), d.budgetMs ?? OVERALL_MS)
-  const kept = gate(dedupe(raw), allow(d))
-  const ranked = rank(kept, ctx.concept, ctx.course, ctx.confirmedKeys ?? [], new Date((d.now ?? Date.now)()))
-  return number(ranked.slice(0, ctx.saver ? 3 : 5))
+  const ranked = rank(gate(dedupe(raw), allow(d)), ctx.concept, ctx.course, ctx.confirmedKeys ?? [], new Date((d.now ?? Date.now)())) // ranked on the extract, then tiers strip link-only text
+  return number(tiered(ranked).slice(0, ctx.saver ? 3 : 5).map(stripLinkOnly))
 }
 
 // One or two open books for a whole course: OpenStax match, Open Textbook Library (one call), OpenAlex books.
@@ -127,7 +136,7 @@ export async function findForCourse(course: CourseInput, d: FindDeps): Promise<S
   const raw = await collect(tasks, d.budgetMs ?? OVERALL_MS)
   const books = gate(dedupe(raw), allow(d)).filter((s) => s.kind === 'textbook' || s.kind === 'oa-book')
   const ranked = rank(books, { title: course.title, term: course.subject }, { courseTitle: course.title, subject: course.subject, level: course.level }, [], new Date((d.now ?? Date.now)()))
-  return number(ranked.slice(0, 2))
+  return number(tiered(ranked).slice(0, 2).map(stripLinkOnly))
 }
 
 // ---- the lines given to the lesson writer: "[S1] (textbook, CC BY, OpenStax) Title — extract", about 1,800 characters in all.

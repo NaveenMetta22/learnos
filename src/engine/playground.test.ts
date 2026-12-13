@@ -176,4 +176,11 @@ describe('source hygiene', () => {
       expect(src).not.toMatch(/new\s+Function\s*\(/)
     })
   }
+  it('carry-through before is an exact recompute and only dependent steps are listed', () => {
+    const st = verifySteps([{ text: 'a', expr: '2*3', result: 6, unit: '' }, { text: 'b', expr: '10/3', result: 3.33, unit: '' }, { text: 'c', expr: 's1+s2', result: 9.33, unit: '' }])
+    const r = propagate(st, 9.33, 0, 0.1) as any
+    expect(r.rows.map((x: any) => x.step)).toEqual([0, 2]) // step 2 does not depend on step 1
+    expect(r.rows[1].before).toBeCloseTo(28 / 3, 9)
+    expect(r.final.deltaPct).toBeCloseTo((0.6 / (28 / 3)) * 100, 6) // about 6.43%
+  })
 })

@@ -6,8 +6,8 @@
 import dns from 'node:dns/promises'
 import https from 'node:https'
 import net from 'node:net'
+import { UA } from '../find/cache.ts'
 
-const UA = 'learnos-dev/0.1 (open-source learning tool)'
 const MAX_BYTES = 1_500_000
 const MAX_HTML = 500_000 // the text cleaner only ever sees this much
 
@@ -94,7 +94,7 @@ export function robotsAllows(robots: string, path: string): boolean {
       if (cur && (k === 'allow' || k === 'disallow') && v) cur.rules.push({ allow: k === 'allow', pat: v })
     }
   }
-  const ours = groups.filter((g) => g.agents.some((a) => a !== '*' && 'learnos-dev'.startsWith(a.split('/')[0])))
+  const ours = groups.filter((g) => g.agents.some((a) => a !== '*' && a.split('/')[0] === 'learnos'))
   const use = ours.length ? ours : groups.filter((g) => g.agents.includes('*'))
   let best = -1
   let allowed = true

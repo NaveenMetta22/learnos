@@ -4,7 +4,7 @@ rem It downloads learnos into your user folder, then runs the launcher, which in
 rem installs learnos, puts a "learnos" shortcut on your desktop and opens the app.
 rem The maintainer sets REPO below to the GitHub address before publishing.
 setlocal
-set "REPO=https://github.com/NaveenMetta22/learnos"
+set "REPO=https://github.com/mettanaveen/learnos"
 set "DEST=%USERPROFILE%\learnos"
 
 if exist "%DEST%\start-windows.bat" goto launch

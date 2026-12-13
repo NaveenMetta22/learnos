@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 process.env.LEARNOS_IP_RATE = '100000'
 process.env.LEARNOS_USER_CAP = '100000'
 const { handleApi, resetModelCache } = await import('./api.ts')
-const { noSourceAsk, weakSources, WEAK_BELOW } = await import('./nosource.ts')
+const { noSourceAsk, weakSources, WEAK_BELOW, NO_SOURCE_LINK, NO_SOURCE_FILE, NO_SOURCE_SKIP } = await import('./nosource.ts')
 const { wikiSources } = await import('./grounding.ts')
 const { createFakeAI, FAKE_HEADERS } = await import('./fakeai.ts')
 
@@ -42,6 +42,12 @@ describe('lesson with no open source', () => {
     const r = await api('/concept', { ...BODY, localExtracts: [{ file: 'book.pdf', page: 3, text: 'Own book says a larger rate gives a larger change in the amount over time.' }] })
     expect(r.status).toBe(200)
     expect((r.json.asks ?? []).some((x: any) => x.id === 'nosource')).toBe(false)
+  })
+})
+
+describe('answer options', () => {
+  it('the three options are the named constants, in order', () => {
+    expect(noSourceAsk('c').options).toEqual([NO_SOURCE_LINK, NO_SOURCE_FILE, NO_SOURCE_SKIP])
   })
 })
 

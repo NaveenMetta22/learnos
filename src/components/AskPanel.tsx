@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
+import { NO_SOURCE_ASK_ID, NO_SOURCE_FILE, NO_SOURCE_LINK } from '../engine/nosourceAsk.ts'
 
 export type Ask = { id: string; question: string; options?: string[]; why?: string; kind?: 'choice' | 'text' | 'file' | 'date'; optional?: boolean } // optional: may be left empty (W3: the course intake has many optional lines)
 export const BEST = '__best__'
 const OTHER = '__other__'
 const MAX_TEXT = 500
 const MAX_FILE = 20_000_000
+const MAX_URL = 2000
+
+// The file picked for the "no source" question: the answer is only "File: name"; the file itself waits here for the app to store it with the course.
+const picked = new Map<string, File>()
+export const takePickedFile = (id: string): File | undefined => { const f = picked.get(id); picked.delete(id); return f }
+export const LINK_PREFIX = 'Link: '
+export const FILE_PREFIX = 'File: '
 
 interface Props {
   title?: string
@@ -39,6 +47,8 @@ export default function AskPanel({ title, items, onDone, onCancel, busy, onFile,
   const answer = (a: Ask): string => {
     const p = pick[a.id]
     if (p === BEST) return BEST
+    if (a.id === NO_SOURCE_ASK_ID && p === NO_SOURCE_LINK) { const u = (val[a.id] ?? '').trim(); return /^https?:\/\/\S+$/i.test(u) ? LINK_PREFIX + u : '' }
+    if (a.id === NO_SOURCE_ASK_ID && p === NO_SOURCE_FILE) return name[a.id] ? FILE_PREFIX + name[a.id] : ''
     if (a.options?.length) return p === OTHER ? (val[a.id] ?? '').trim() : (p ?? '')
     return (val[a.id] ?? '').trim()
   }
@@ -94,6 +104,29 @@ export default function AskPanel({ title, items, onDone, onCancel, busy, onFile,
                     <span>{o}</span>
                   </label>
                 ))}
+                {a.id === NO_SOURCE_ASK_ID && p === NO_SOURCE_LINK && (
+                  <div>
+                    <label className="small" htmlFor={`${id}-url`}>Link to the page</label>
+                    <input id={`${id}-url`} type="url" maxLength={MAX_URL} placeholder="https://" value={val[a.id] ?? ''} onChange={(e) => setVal({ ...val, [a.id]: e.target.value })} />
+                  </div>
+                )}
+                {a.id === NO_SOURCE_ASK_ID && p === NO_SOURCE_FILE && (
+                  <div>
+                    <label className="small" htmlFor={`${id}-file`}>Choose a .pdf, .pptx, .txt or .md file</label>
+                    <input id={`${id}-file`} type="file" accept=".pdf,.pptx,.txt,.md" onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!f) return
+                      const ext = /\.(txt|md|pdf|pptx)$/i.test(f.name)
+                      setErr((x) => ({ ...x, [a.id]: !ext ? 'Use a .txt, .md, .pdf or .pptx file.' : f.size > MAX_FILE ? 'Use a file under 20 MB.' : '' }))
+                      if (!ext || f.size > MAX_FILE) { picked.delete(a.id); setName((n) => ({ ...n, [a.id]: '' })); return }
+                      picked.set(a.id, f)
+                      setName((n) => ({ ...n, [a.id]: f.name }))
+                    }} />
+                    {name[a.id] && <p className="small muted">Chosen: {name[a.id]}</p>}
+                    {err[a.id] && <p className="err" role="alert">{err[a.id]}</p>}
+                  </div>
+                )}
                 <label className={'opt' + (p === OTHER ? ' sel' : '')}>
                   <input type="radio" name={id} checked={p === OTHER} onChange={() => setPick({ ...pick, [a.id]: OTHER })} />
                   <span>Other</span>

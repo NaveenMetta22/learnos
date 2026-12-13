@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-1b1a17"></a>
+  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-1b1a17"></a>
   <img alt="Node 24 LTS" src="https://img.shields.io/badge/node-24%20LTS-1b1a17">
   <img alt="No account" src="https://img.shields.io/badge/account-none-1b1a17">
   <img alt="Your data stays with you" src="https://img.shields.io/badge/data-stays%20on%20your%20device-1b1a17">
@@ -34,7 +34,7 @@ It uses **your own AI key**, and what you learn stays on **your machine**. It's 
 You need [Node.js 24 LTS](https://nodejs.org). Then:
 
 ```bash
-git clone https://github.com/NaveenMetta22/learnos.git
+git clone https://github.com/mettanaveen/learnos.git
 cd learnos
 npm install
 npm start
@@ -104,7 +104,7 @@ Node 24 LTS is recommended. Node 22.22 or newer also works, and 22.18 is the min
 <summary><b>Laptop or desktop (Windows, macOS, Linux)</b></summary>
 
 1. Install Node from <https://nodejs.org>.
-2. Get the code: `git clone https://github.com/NaveenMetta22/learnos.git`, or download the ZIP and unzip it.
+2. Get the code: `git clone https://github.com/mettanaveen/learnos.git`, or download the ZIP and unzip it.
 3. On Mac or Linux after unzipping, run `chmod +x start-mac.command start-mac-linux.sh get-learnos.sh` (unzipping drops the permission to run).
 4. Start it with `npm install` then `npm start`. Or double-click `start-windows.bat` (Windows) or `start-mac.command` (Mac, right-click then Open the first time), or run `./start-mac-linux.sh` (Linux).
 5. Your browser opens at <http://localhost:8787>. Always use that same address, because browsers keep your data per address.
@@ -188,11 +188,11 @@ npm run dev                           # Vite dev server
 
 - `src/` is the React app (`engine/` has scheduling and grading, `db.ts` is IndexedDB).
 - `server/` has the API, prompts, sealed answers and source fetching.
-- `docs/` has the threat model and deployment notes.
+- `docs/` has deployment and setup notes.
 - Third-party licences are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-Contributing: [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [GOVERNANCE.md](GOVERNANCE.md). Security problems: [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-GNU AGPL-3.0. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
+
+Bugs: open an issue at <https://github.com/mettanaveen/learnos/issues>.

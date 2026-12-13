@@ -3,6 +3,7 @@ import { acceptRetry, dedupeItems, dropRepeatsByMeaning, openingOf } from './var
 import { buildSourceQuery } from '../src/engine/sourceq.ts'
 import { findConcept, finderDeps, finderOff, localSources, wikiSources, mergeSources, writerLines } from './grounding.ts'
 import { findForConcept } from './find/finder.ts'
+import { tierOf, tierOfUrl } from './find/tiers.ts'
 import { finishSources, type Claim } from './citeseal.ts'
 import { runMatch } from './matchroute.ts'
 import type { Source } from './find/types.ts'
@@ -22,7 +23,7 @@ import { finishOutline, fillFromResearch, fallbackQuery } from './outline.ts'
 import { cleanSyllabus, syllabusBlock, earliestExamDate, type Syllabus as WireSyllabus } from './syllabus.ts'
 import { answersBlock, cleanAnswers, cleanAssumed, BEST } from './ask.ts'
 import { NO_SOURCE_ASK_ID, noSourceAsk, weakSources } from './nosource.ts'
-import { modelAsks, mergeAsks, regionAsk, syllabusConflict, droppedSyllabus, mapSyllabus } from './triggers.ts'
+import { modelAsks, mergeAsks, regionAsk, fieldAsk, notationAsk, defConflictAsk, capCodeAsks, syllabusConflict, droppedSyllabus, mapSyllabus } from './triggers.ts'
 import { splitTopics } from '../src/engine/topics.ts'
 import { logCall, recentCalls } from './calllog.ts'
 import { SHARE_MAX, putShared, removeShared, listShared, getShared, guestCfg, setGuestCfg } from './share.ts'
@@ -148,7 +149,7 @@ async function cachedGate(h: WebHit, judge: (system: string, user: string) => Pr
 // Web results for a lesson: only those that score >= the relevance threshold AND pass the source quality gate, at most 3.
 // saver: hits from hosts that are not trusted by structure are dropped instead of being judged by the model.
 export async function keepWebHits(hits: WebHit[], concept: { title: string; term?: string; oneLine?: string }, course: { courseTitle?: string; subject?: string; field?: string; level?: string }, judge: (system: string, user: string) => Promise<any>, saver = false): Promise<WebHit[]> {
-  const rel = hits.filter((h) => scoreCandidate(concept, course, { title: h.title, extract: h.snippet, type: 'wikipedia' }).score >= THRESHOLD && (!saver || isTrustedUrl(h.url))).slice(0, 3)
+  const rel = hits.filter((h) => tierOfUrl(h.url).use !== 'deny' && scoreCandidate(concept, course, { title: h.title, extract: h.snippet, type: 'wikipedia' }).score >= THRESHOLD && (!saver || isTrustedUrl(h.url))).slice(0, 3)
   if (saver) return rel
   const gates = await Promise.all(rel.map((h) => cachedGate(h, judge)))
   return rel.filter((_, i) => gates[i].quality === 'reference' || gates[i].quality === 'ok')
@@ -319,11 +320,10 @@ async function geminiOnce(key: string, model: string, system: string, user: stri
 export const glossUser = (b: any) => JSON.stringify({ level: clip(b.level, 60), concept: clip(b.concept, 200), title: clip(b.title, 300) }) + '\n<<<PAGE\n' + fence(clip(b.abstract, 1200), 'PAGE') + '\nPAGE>>>'
 
 // Source quality: institutional and Wikimedia hosts are trusted by their structure; everything else gets one cheap model judgement.
-const TRUSTED = /(^|\.)(edu|gov|int|mil)$|\.(ac|edu|gov)\.[a-z]{2}$|(^|\.)(wikipedia|wikimedia|wikibooks|wikisource|wikiversity|wiktionary|wikidata|wikinews|wikivoyage|wikiquote)\.org$/
-export const isTrustedUrl = (u: string) => { try { return TRUSTED.test(new URL(u).hostname.toLowerCase()) } catch { return false } }
+export const isTrustedUrl = (u: string) => tierOfUrl(u).tier <= 2
 export type Quality = 'reference' | 'ok' | 'junk' | 'unchecked'
 export async function qualityGate(p: { host: string; title: string; text: string }, judge: (system: string, user: string) => Promise<any>): Promise<{ quality: Quality; reason: string }> {
-  if (TRUSTED.test(p.host.toLowerCase())) return { quality: 'reference', reason: 'An institutional or encyclopedia site.' }
+  if (isTrustedUrl('https://' + p.host)) return { quality: 'reference', reason: 'An institutional or encyclopedia site.' }
   try {
     const r = await judge(SOURCEQ_SYSTEM, JSON.stringify({ host: p.host, title: clip(p.title, 200) }) + '\n<<<PAGE\n' + fence(p.text.slice(0, 800), 'PAGE') + '\nPAGE>>>')
     if (r?.quality !== 'reference' && r?.quality !== 'ok' && r?.quality !== 'junk') return { quality: 'unchecked', reason: '' }
@@ -825,7 +825,7 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     const extra = {
       ...(sy ? { syllabus: { ...sy, excerpt: '' } } : {}), // the excerpt (up to 12000 chars) is not echoed back
       ...(sy && earliestExamDate(sy.examDates) ? { examDate: earliestExamDate(sy.examDates) } : {}),
-      ...(() => { const asks = mergeAsks(((r) => (r ? [r] : []))(regionAsk(out.intent, answers)), asked(false)); return asks.length ? { asks } : {} })(),
+      ...(() => { const asks = mergeAsks([fieldAsk(query, out.intent, answers, !!material || !!sy0), regionAsk(out.intent, answers)].filter((x): x is NonNullable<typeof x> => !!x), asked(false)); if (out.intent && typeof out.intent === 'object') delete (out.intent as any).alsoFields; return asks.length ? { asks } : {} })(),
       ...(() => { const sent = new Set(Object.keys(answers).filter((k) => answers[k] === BEST)); const a = cleanAssumed(out.assumed, sent); return a.length ? { assumed: a } : {} })(),
     }
     delete out.questions; delete out.assumed
@@ -877,7 +877,7 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     const webP = wq ? searchSafe(wenv, wq).then((h) => keepWebHits(h, ctx.concept, ctx.course, (sys, user) => askJson(sys, user, 'fast', { kind: 'judge', ...small }), saver)).catch(() => [] as WebHit[]) : Promise.resolve([] as WebHit[])
     const [found, web, finderSrc] = await Promise.all([foundP, webP, finderP])
     // Real open sources (finder + Wikipedia + the learner's own file excerpts) get ids S1..; the writer cites them, the seal checks the cites.
-    const sources: Source[] = tc ? [] : mergeSources({ local: localSources(b.localExtracts), finder: finderSrc, wiki: wikiSources(found), saver })
+    const sources: Source[] = tc ? [] : mergeSources({ local: localSources(b.localExtracts), finder: finderSrc, wiki: wikiSources(found), saver }).map((s) => { if (s.tier !== undefined && s.badge) return s; if (s.provider === 'your files') return { ...s, tier: 1, badge: 'your file' }; const t = tierOf(s); return { ...s, tier: s.tier ?? t.tier, badge: s.badge ?? t.label } })
     const grounded = sources.length ? '\n<<<SOURCES\n' + fence(writerLines(sources), 'SOURCES') + '\nSOURCES>>>' : ''
     const claims: Claim[] = []
     sealCtx.sources = sources
@@ -944,14 +944,18 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
     if (out && typeof out === 'object' && !asked.length && Array.isArray(out.rungs) && !out.rungs.some((x: any) => Array.isArray(x?.items) && x.items.length)) throw new HttpError(502, 'BAD_SHAPE', 'The lesson came back without any questions. Try Rebuild this lesson, or pick a different model.')
     if ((out === null || typeof out !== 'object' || Array.isArray(out)) && !asked.length) throw new HttpError(502, 'BAD_SHAPE', 'The lesson came back in the wrong shape. Try Rebuild this lesson, or pick a different model.')
     if (out && typeof out === 'object' && !asked.length && !Array.isArray(out.rungs)) throw new HttpError(502, 'BAD_SHAPE', 'The lesson came back in the wrong shape. Try Rebuild this lesson, or pick a different model.')
+    if (out && typeof out === 'object') delete out.defs // only read below, never returned
     const meta = { promptVersion: PROMPT_VERSION, model: lastModel }
     if (out && typeof out === 'object' && !asked.length) { // questions never block a lesson: it is returned anyway, with what was assumed
       const qs = modelAsks(raw?.questions, answers, 0, 'lesson', false, clip(cm.id, 120) || undefined)
       const as = (Array.isArray(raw?.assumptions) ? raw.assumptions : []).slice(0, 5).map((x: unknown) => clip(typeof x === 'string' ? x : '', 200).trim()).filter(Boolean)
       delete out.questions
       // No open source found, or only weak ones (and nothing of the learner's own): a code-made, non-blocking ask for their own material.
-      if ((!sources.length || weakSources(sources)) && !tc && !qs.some((x) => x.id === NO_SOURCE_ASK_ID)) qs.push(noSourceAsk(clip(cm.id, 120) || undefined, sources.length > 0))
-      if (qs.length) out.asks = qs.slice(0, 3)
+      const cid = clip(cm.id, 120) || undefined
+      const noSrc = (!sources.length || weakSources(sources)) && !tc && !qs.some((x) => x.id === NO_SOURCE_ASK_ID) ? noSourceAsk(cid, sources.length > 0) : null
+      const code = capCodeAsks([noSrc, ...defConflictAsk(raw?.defs, sources, answers, cid), notationAsk(out.rungs, answers, cid)], answers) // order: nosource, definitions, notation; two at most
+      const all = mergeAsks(code, qs)
+      if (all.length) out.asks = all
       if (as.length) out.assumptions = as; else delete out.assumptions
     }
     return out && typeof out === 'object' ? { ...out, ...meta, ...(found.length ? { grounding: found.map((t) => ({ title: t.title, url: t.url })) } : {}), ...(web.length ? { web: web.map((h) => ({ title: h.title, url: h.url, fetched })) } : {}) } : out
@@ -1110,11 +1114,14 @@ const handlers: Record<string, (b: any) => Promise<any>> = {
   },
   async read(b) {
     try {
+      if (tierOfUrl(clip(b.url, 500)).use === 'deny') throw new HttpError(400, 'DENIED', 'That site is not used as a source.')
       const p = await readPage(clip(b.url, 500))
+      if (tierOfUrl(p.url).use === 'deny') throw new HttpError(400, 'DENIED', 'That site is not used as a source.') // after redirects
       const g = await qualityGate(p, (sys, user) => askJson(sys, user, 'fast', { kind: 'judge', ...small }))
       const hide = g.quality === 'junk' && b.force !== true // shown only after the learner's explicit click
       return { url: p.url, host: p.host, title: p.title, excerpt: hide ? '' : p.text.slice(0, 600), text: hide ? '' : p.text.slice(0, 1200), note: p.note, quality: g.quality, reason: g.reason, blocked: hide, forced: g.quality === 'junk' && !hide }
     } catch (e: any) {
+      if (e instanceof HttpError) throw e
       if (e instanceof ReadError) throw new HttpError(400, e.code, e.message)
       throw new HttpError(502, 'READ_FAILED', 'Could not read that page.')
     }

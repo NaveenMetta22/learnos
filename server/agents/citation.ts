@@ -13,6 +13,7 @@ export interface CiteResult {
   references: number
   citing: { title: string; year: number | null; url: string }[] // a few recent works that cite it
   bibtex: string
+  retracted: boolean // Crossref lists a retraction notice for this DOI; no BibTeX is given then
 }
 
 import { safeFetch } from './webreader.ts'
@@ -65,13 +66,15 @@ export async function citePaper(doiIn: string, shownTitle: string): Promise<Cite
     throw new Error('Crossref could not be checked right now. Try again in a minute.')
   }))?.message
   if (!cr) {
-    return { verified: false, reason: 'Crossref has no record of this DOI.', title: shownTitle, authors: [], year: null, venue: '', type: '', citedBy: 0, references: 0, citing: [], bibtex: '' }
+    return { verified: false, reason: 'Crossref has no record of this DOI.', title: shownTitle, authors: [], year: null, venue: '', type: '', citedBy: 0, references: 0, citing: [], bibtex: '', retracted: false }
   }
   const title = String((cr.title ?? [])[0] ?? '')
   const authors = ((cr.author ?? []) as any[]).map((a) => [a.given, a.family].filter(Boolean).join(' ')).filter(Boolean).slice(0, 12)
   const year: number | null = cr.issued?.['date-parts']?.[0]?.[0] ?? cr.published?.['date-parts']?.[0]?.[0] ?? null
   const venue = String((cr['container-title'] ?? [])[0] ?? '')
   const verified = titleMatch(title, shownTitle) >= 0.6 // no title to compare means not verified
+  // the one extra Crossref call, only on this click; not verified live. A failure counts as not retracted (the check is best effort).
+  const retracted = ((await getJson(`https://api.crossref.org/works?filter=updates:${encodeURIComponent(doi)},update-type:retraction&rows=0`).catch(() => null))?.message?.['total-results'] ?? 0) > 0
   // citation graph from OpenAlex (best effort)
   let citing: CiteResult['citing'] = []
   try {
@@ -86,7 +89,7 @@ export async function citePaper(doiIn: string, shownTitle: string): Promise<Cite
   }
   return {
     verified,
-    reason: verified ? 'The DOI exists in Crossref and the title matches.' : `The DOI exists, but its title ("${title.slice(0, 80)}") does not match the paper shown. Check before citing.`,
+    reason: retracted ? 'Crossref lists a retraction notice for this paper.' : verified ? 'The DOI exists in Crossref and the title matches.' : `The DOI exists, but its title ("${title.slice(0, 80)}") does not match the paper shown. Check before citing.`,
     title: title || shownTitle,
     authors,
     year,
@@ -95,6 +98,7 @@ export async function citePaper(doiIn: string, shownTitle: string): Promise<Cite
     citedBy: Number(cr['is-referenced-by-count'] ?? 0),
     references: Number(cr['references-count'] ?? 0),
     citing,
-    bibtex: toBibtex({ title: title || shownTitle, authors, year, venue, doi, type: String(cr.type ?? '') }),
+    bibtex: retracted ? '' : toBibtex({ title: title || shownTitle, authors, year, venue, doi, type: String(cr.type ?? '') }),
+    retracted,
   }
 }

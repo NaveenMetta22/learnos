@@ -44,7 +44,7 @@ describe('find cache', () => {
     c.set('a', [1]); c.set('b', [2])
     c.clear()
     expect(fs.readdirSync(dir)).toEqual([])
-    expect(UA).toBe('learnOS (+https://github.com/OWNER/learnos)')
+    expect(UA).toBe('learnos (+https://github.com/mettanaveen/learnos)')
   })
   it('a broken file is a miss', () => {
     const c = createCache(dir, now)

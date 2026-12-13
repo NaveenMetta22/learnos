@@ -24,7 +24,8 @@ describe('robots.txt', () => {
   it('shared group with several agents applies', () => expect(robotsAllows('User-agent: *\nUser-agent: OtherBot\nDisallow: /', '/x')).toBe(false))
   it('wildcards work', () => expect(robotsAllows('User-agent: *\nDisallow: /*?action=', '/w/index.php?action=raw')).toBe(false))
   it('Allow wins a tie', () => expect(robotsAllows('User-agent: *\nDisallow: /a\nAllow: /a', '/a')).toBe(true))
-  it('our own group replaces the star group', () => expect(robotsAllows('User-agent: *\nDisallow: /\nUser-agent: learnos-dev\nAllow: /', '/x')).toBe(true))
+  it('our own group replaces the star group', () => expect(robotsAllows('User-agent: *\nDisallow: /\nUser-agent: learnos\nAllow: /', '/x')).toBe(true))
+  it('learnos group beats star when star allows', () => expect(robotsAllows('User-agent: *\nAllow: /\nUser-agent: learnos\nDisallow: /', '/x')).toBe(false))
   it('open when no rules', () => expect(robotsAllows('', '/x')).toBe(true))
 })
 

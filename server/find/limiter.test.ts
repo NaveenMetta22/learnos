@@ -48,6 +48,11 @@ describe('limiter', () => {
     expect(lim.isOpen('doaj')).toBe(false)
     await expect(lim.run('doaj', async () => 'ok')).resolves.toBe('ok')
   })
+  it('503 opens the breaker', async () => {
+    const lim = createLimiter()
+    await expect(lim.run('doaj', async () => { throw Object.assign(new Error('x'), { status: 503 }) })).rejects.toThrow()
+    expect(lim.isOpen('doaj')).toBe(true)
+  })
   it('breaker reads the status from the message, other errors do not open it', async () => {
     const lim = createLimiter()
     await expect(lim.run('core', async () => { throw new Error('api.core.ac.uk 403') })).rejects.toThrow()

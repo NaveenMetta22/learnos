@@ -44,6 +44,16 @@ describe('SourcesPanel', () => {
     expect(screen.getByText(/50% of the teaching parts/)).toBeTruthy()
     for (const n of ['LibreTexts', 'OAPEN', 'DOAB', 'ResearchGate', 'Project Gutenberg', 'MIT OpenCourseWare', 'Google Books']) expect(screen.getByRole('link', { name: n }).getAttribute('href')).toContain('torque')
   })
+  it('shows the badge instead of the kind, an archive link and the wiktionary link', () => {
+    const { container } = render(<SourcesPanel sources={[src({ badge: 'Open textbook' })]} query="a b" />)
+    expect(screen.getByText(/Open textbook/)).toBeTruthy()
+    expect(screen.queryByText(/· textbook/)).toBeNull()
+    const a = screen.getByRole('link', { name: 'Archived copy' })
+    expect(a.getAttribute('href')).toBe('https://web.archive.org/web/2/https%3A%2F%2Fopenstax.org%2Fp')
+    expect(a.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(container.querySelector('details')!.contains(a)).toBe(true)
+    expect(screen.getByRole('link', { name: 'Look up a word' }).getAttribute('href')).toBe('https://en.wiktionary.org/w/index.php?search=a%20b')
+  })
   it('hides the search row when linkOnly is false', () => {
     render(<SourcesPanel sources={[src()]} linkOnly={false} />)
     expect(screen.queryByText('Search elsewhere')).toBeNull()

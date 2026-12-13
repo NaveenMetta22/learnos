@@ -1,4 +1,4 @@
-import { useDeferredValue, useId, useMemo, useState } from 'react'
+import { useDeferredValue, useId, useMemo, useState, type ReactNode } from 'react'
 import type { Practical } from '../types.ts'
 import { parseNumber } from '../engine/grade.ts'
 import { formatNumber } from '../engine/numerical.ts'
@@ -19,17 +19,22 @@ export default function Playground({ p, stems, hidden }: { p: Practical; stems: 
   const start = useMemo(() => (model ? startValues(model) : null), [model]) // teaching: it starts at the worked example's values, never degraded
   if (hidden) return null
   if (!model || !start) return <p className="muted small">No interactive version for this formula: {'reason' in built ? built.reason : 'it cannot be set up safely'}.</p>
-  return <Inner p={p} model={model} start={start} stems={stems} />
+  const num = p.numerical
+  const carry = num && num.answer !== null && num.steps.every((s) => s.verified) && num.steps.length > 0 ? <CarryPanel steps={num.steps.map((_, i) => i)} compute={(k, f) => propagate(num.steps, num.answer, k, f)} /> : null
+  return <FormulaPlay model={model} unit={p.drill?.unit ?? p.numerical?.unit ?? ''} stems={stems} extra={carry} />
 }
 
-function Inner({ p, model, start, stems }: { p: Practical; model: PlayModel; start: Record<string, number>; stems: string[] }) {
+type Shown = { expr: string; params: (PlayModel['params'][number] & { display?: string })[]; madeUp?: boolean }
+
+// The slider UI on its own: needs only a model (no Practical). Output is masked while the start or any typed value matches a number in an open question.
+export function FormulaPlay({ model, unit, stems, extra, summary = 'Try it: change the numbers', intro }: { model: Shown; unit: string; stems: string[]; extra?: ReactNode; summary?: string; intro?: string }) {
+  const start = useMemo(() => startValues(model), [model])
   const uid = useId()
   const [values, setValues] = useState(start)
   const [text, setText] = useState(() => Object.fromEntries(Object.entries(start).map(([k, v]) => [k, formatNumber(v)])))
   const [bad, setBad] = useState<Record<string, boolean>>({})
   const [x, setX] = useState(model.params[0].sym)
   const deferred = useDeferredValue(values)
-  const unit = p.drill?.unit ?? p.numerical?.unit ?? ''
   const drill = useMemo(() => ({ question: '', expr: model.expr, unit, vars: Object.fromEntries(model.params.map((q) => [q.sym, { min: q.min, max: q.max, step: q.step }])) }), [model, unit])
   const anyBad = Object.values(bad).some(Boolean)
   const y = anyBad ? null : evaluate(model, values)
@@ -40,17 +45,17 @@ function Inner({ p, model, start, stems }: { p: Practical; model: PlayModel; sta
     setText((o) => ({ ...o, [sym]: formatNumber(v) }))
     setBad((o) => ({ ...o, [sym]: false }))
   }
-  const num = p.numerical
   return (
     <details className="playground">
-      <summary>Try it: change the numbers</summary>
-      <p className="muted small">Drag a slider or type a number. The result and the graph change straight away, so you can see what each input does. The numbers here are made up for practice and are not the question you are answering.</p>
+      <summary>{summary}</summary>
+      <p className="muted small">{intro ?? 'Drag a slider or type a number. The result and the graph change straight away, so you can see what each input does. The numbers here are made up for practice and are not the question you are answering.'}</p>
+      {model.madeUp && <p className="muted small">Example numbers, not from the lesson</p>}
       {model.params.map((q) => {
         const id = `${uid}-${q.sym}`
         return (
           <div className="pg-row" key={q.sym}>
-            <label htmlFor={`${id}-n`}><b>You change: {q.sym}</b>{q.meaning ? `, ${q.meaning}` : ''}{q.unit ? <> (<MathText text={unitMath(q.unit)} />)</> : null}</label>
-            <input type="range" aria-label={`${q.sym} slider`} min={0} max={SLIDER_STEPS} step={1} value={Math.round(valueToSlider(model, q.sym, values[q.sym]))}
+            <label htmlFor={`${id}-n`}><b>You change: {q.display ?? q.sym}</b>{q.meaning ? `, ${q.meaning}` : ''}{q.unit ? <> (<MathText text={unitMath(q.unit)} />)</> : null}</label>
+            <input type="range" aria-label={`${q.display ?? q.sym} slider`} min={0} max={SLIDER_STEPS} step={1} value={Math.round(valueToSlider(model, q.sym, values[q.sym]))}
               onChange={(e) => set(q.sym, Number(sliderToValue(model, q.sym, Number(e.target.value)).toPrecision(4)))} />
             <span className="muted small pg-ends"><span>{formatNumber(q.min)}</span><span>{formatNumber(q.max)}</span></span>
             <input id={`${id}-n`} type="text" inputMode="decimal" value={text[q.sym]} aria-invalid={bad[q.sym] || undefined} aria-describedby={bad[q.sym] ? `${id}-e` : undefined}
@@ -71,12 +76,12 @@ function Inner({ p, model, start, stems }: { p: Practical; model: PlayModel; sta
       {model.params.length > 1 && (
         <div className="row">
           <label htmlFor={`${uid}-x`}>Graph against</label>
-          <select id={`${uid}-x`} value={x} onChange={(e) => setX(e.target.value)}>{model.params.map((q) => <option key={q.sym} value={q.sym}>{q.sym}</option>)}</select>
+          <select id={`${uid}-x`} value={x} onChange={(e) => setX(e.target.value)}>{model.params.map((q) => <option key={q.sym} value={q.sym}>{q.display ?? q.sym}</option>)}</select>
         </div>
       )}
       <PlotIt drill={drill} held={deferred} point={masked ? {} : values} x={x} />
-      <p className="muted small">The line shows the result for every value of {x}. The dot is where you are now, so move the slider and watch the dot slide along the line.</p>
-      {num && num.answer !== null && num.steps.every((s) => s.verified) && num.steps.length > 0 && <CarryPanel steps={num.steps.map((_, i) => i)} compute={(k, f) => propagate(num.steps, num.answer, k, f)} />}
+      <p className="muted small">The line shows the result for every value of {model.params.find((q) => q.sym === x)?.display ?? x}. The dot is where you are now, so move the slider and watch the dot slide along the line.</p>
+      {extra}
     </details>
   )
 }

@@ -184,6 +184,7 @@ export function readTyped(s: string): Typed | null {
     if (sm) { scale = SCALE[sm[1].toLowerCase()]; rest = rest.slice(sm[0].length) }
     const tail = rest.trim().replace(/^[.,;:!?)\]\s]+/, '')
     if (tail && !REST_OK.test(tail)) return null
+    if (tail && (/^[x×*·]\s*[\d.]/.test(tail) || /(?:^|[^A-Za-zµΩ°\d^\/+\-.])[\d.]*\d/.test(tail))) return null // "4 or 5", "2 x 3": a second number makes it unreadable (a unit exponent like m^2, m2, kg/m3 is fine)
     return Number.isFinite(n.v * scale) ? { value: n.v, scale, rest, undone: n.f.k === 'work' } : null
   }
   return null
@@ -224,7 +225,7 @@ export function gradeNumber(item: Item, typed: string): boolean {
   const pct = lu !== null && /^(%|percent)$/i.test(lu) && !au.unit // "25%" for an item with no unit: 25 or 0.25
   let cands = [r.scale === 1 ? r.value : (r.value * r.scale) / au.scale] // a bare number is already in the item's unit; a scale word is divided by the unit's own (billion dollars)
   if (r.scale === 1 && au.scale !== 1) cands.push(r.value / au.scale) // "5000000000" for "5 billion dollars"
-  if (pct) cands = [cands[0], cands[0] / 100]
+  if (pct) cands = Math.abs(cands[0]) >= 1 ? [cands[0], cands[0] / 100] : [cands[0] / 100] // "25%" is 25 or 0.25; "0.25%" is only 0.0025
   if (lu && au.unit && !pct) {
     const c = cands.map((g) => convert(g, lu, au.unit, diff)) // the typed unit to the answer unit
     if (c.every((x) => x !== null)) cands = c as number[]

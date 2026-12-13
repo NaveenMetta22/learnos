@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import axe from 'axe-core'
 import { readFileSync } from 'node:fs'
-import Playground from './Playground.tsx'
+import Playground, { FormulaPlay } from './Playground.tsx'
+import { inlineModel } from '../engine/formulaplay.ts'
+import { evalWith } from '../engine/calc.ts'
+import { MASK_TEXT } from '../engine/playguard.ts'
 import type { Practical } from '../types.ts'
 import { buildModel, evaluate, propagate, sliderToValue, valueToSlider } from '../engine/playground.ts'
 import { formatNumber } from '../engine/numerical.ts'
@@ -103,5 +106,21 @@ describe('Playground', () => {
   it('never evaluates text itself', () => {
     const src = readFileSync('src/components/Playground.tsx', 'utf8')
     expect(src).not.toMatch(/eval\(|new Function\(/)
+  })
+})
+
+describe('FormulaPlay', () => {
+  const fm = inlineModel('F = m a')!
+  const res = () => screen.getByText(/^The formula gives:/).textContent!
+  it('matches evalWith and flags example numbers', () => {
+    render(<FormulaPlay model={fm} unit="" stems={[]} summary="Try it" />)
+    expect(screen.getByText('Example numbers, not from the lesson')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(/^You change: m/), { target: { value: '4' } })
+    fireEvent.change(screen.getByLabelText(/^You change: a/), { target: { value: '3' } })
+    expect(res()).toContain(formatNumber(evalWith(fm.expr, { a: 4, b: 3 })!))
+  })
+  it('masks the output when the start equals a number in an open question', () => {
+    render(<FormulaPlay model={fm} unit="" stems={['A body of 1 kg']} />)
+    expect(res()).toContain(MASK_TEXT)
   })
 })

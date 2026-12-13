@@ -14,6 +14,7 @@ export function cleanWorkedSteps(raw: unknown): Step[] {
     const v = ver[i]
     const out: Step = { do: r.do, why: r.why }
     if (v?.verified && v.expr) { out.expr = v.expr; out.result = v.result; if (v.unit) out.unit = v.unit }
+    else if (r.x && typeof r.x === 'object' && (typeof r.x.expr === 'string' ? r.x.expr.trim() !== '' : r.x.expr != null)) out.unchecked = true // had a calculation the app could not confirm: text kept, shown as not checked
     return out
   })
 }
